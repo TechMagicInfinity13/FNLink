@@ -1558,7 +1558,11 @@ function connectWs() {
       if (!messagesByChat[chatId]) messagesByChat[chatId] = [];
       messagesByChat[chatId].push(data.message);
       if (chatId === currentChat) renderMessages();
-      notifyIncomingMessage(chatId, data.message);
+      
+      // Вызываем уведомление только если сообщение не от нас самих
+      if (data.message.from !== myUsername) {
+        notifyIncomingMessage(chatId, data.message);
+      }
       return;
     }
 
@@ -1588,9 +1592,9 @@ function connectWs() {
         localStorage.removeItem('mm_username');
         location.reload();
       }
-    }
-  };
-}
+    } // <--- закрывается if (data.type === 'error')
+  };  // <--- закрывается ws.onmessage
+}     // <--- ВОТ ЭТА СКОБКА ЗАКРЫВАЕТ САМУ ФУНКЦИЮ connectWs. ДОБАВЬ ЕЁ!
 
 // Сообщения об ошибках сервера (раньше уходили только в консоль, и человек не понимал,
 // почему сообщение не отправилось).
@@ -1625,16 +1629,60 @@ function setStatus(online, text) {
   statusText.textContent = text;
 }
 
-// Нативное уведомление на новое сообщение — только когда окно не в фокусе
-// (свёрнуто/на заднем плане) и юзер сам включил это в настройках.
+// Уведомление о новом сообщении.
+// Electron (Linux/Windows): системное уведомление через Notification API,
+// клик по нему фокусирует окно (через preload → IPC).
+// Android (Capacitor): LocalNotifications, пока приложение живо.
+
+
 async function notifyIncomingMessage(contactUsername, message) {
   if (message.from === myUsername) return;
   if (localStorage.getItem('mm_notifications') !== '1') return;
-  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-  if (document.hasFocus()) return;
+  
+  if (contactUsername === currentChat && !window.fnlinkNative && document.hasFocus()) return;
 
-  const plain = await decryptMessage(contactUsername, message.text, message.from);
-  new Notification(message.from, { body: plain });
+  let plain = '';
+  try {
+    plain = await decryptMessage(contactUsername, message.text, message.from);
+  } catch {
+    plain = 'Новое сообщение';
+  }
+
+  // 1. Electron
+  if (window.fnlinkNative && typeof window.fnlinkNative.notify === 'function') {
+    window.fnlinkNative.notify({
+      title: message.from,
+      body: plain,
+      chat: contactUsername,
+      id: contactUsername,
+    });
+    return;
+  }
+
+  // 2. Android
+  const cap = window.Capacitor;
+  if (cap && cap.getPlatform && cap.getPlatform() === 'android') {
+    const LN = cap.Plugins && cap.Plugins.LocalNotifications;
+    if (!LN) return;
+    try {
+      await LN.schedule({
+        notifications: [{
+          id: Date.now() % 2147483647,
+          title: message.from,
+          body: plain,
+          schedule: { at: new Date(Date.now() + 50) },
+        }],
+      });
+    } catch (e) {
+      console.error('LocalNotifications:', e);
+    }
+    return;
+  }
+
+  // 3. Браузерный fallback
+  if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && !document.hasFocus()) {
+    new Notification(message.from, { body: plain });
+  }
 }
 
 // --- отрисовка сообщений ---

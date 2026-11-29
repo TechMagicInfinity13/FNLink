@@ -1,9 +1,10 @@
-const { app, BrowserWindow, Menu, Notification, shell, session } = require('electron');
+const { app, BrowserWindow, Menu, Notification, shell, session, ipcMain } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
- 
+
+
 // AppImage на части Linux-систем падает из-за SUID sandbox, поэтому
 // отключаем песочницу Chromium только на Linux. Это нужно задать ДО
 // app.whenReady().
@@ -165,12 +166,14 @@ function createWindow() {
     backgroundColor: '#14161a',
     title: `Микро-мессенджер v${app.getVersion()}`,
     webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       // OS-песочница рендерера отключена: на части Linux-систем (AppImage)
       // она ломает создание shared memory, рендерер падает и окно чёрное.
       // Изоляция остаётся за contextIsolation: true и nodeIntegration: false.
       sandbox: process.platform !== 'linux', // на Linux (AppImage) остаётся выключенной, см. комментарий выше
+      autoplayPolicy: 'no-user-gesture-required', 
     },
   });
  
@@ -213,7 +216,80 @@ function createWindow() {
     }
   });
 }
- 
+
+// Уведомления из рендерера: создаём Notification в main процессе,
+// чтобы клик мог сфокусировать окно.
+const activeNotifications = new Map(); // chatId -> Notification
+
+ipcMain.on('fnlink-notify', (_event, payload) => {
+  if (!Notification.isSupported()) return;
+
+  const chatId = payload.id || 'default';
+
+  // Если для этого чата уже висит уведомление — закрываем его, чтобы заменить на новое
+  if (activeNotifications.has(chatId)) {
+    const old = activeNotifications.get(chatId);
+    old.close();
+    activeNotifications.delete(chatId);
+  }
+
+  // Создаём уведомление
+  const n = new Notification({
+    title: payload.title || 'FNLink',
+    body: payload.body || '',
+    icon: path.join(__dirname, 'assets', 'icon.png'),
+    silent: true, // <--- На Linux звук играется в renderer.js. Здесь отключаем системный.
+  });
+
+  // Обработка клика по уведомлению
+  n.on('click', () => {
+    const win = BrowserWindow.getAllWindows()[0];
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+      win.webContents.send('fnlink-notification-click', payload.chat || '');
+    }
+  });
+
+  // Очищаем память, когда уведомление закрывается (вручную или автоматически)
+  n.on('close', () => {
+    activeNotifications.delete(chatId);
+  });
+
+  // Сохраняем в память и показываем
+  activeNotifications.set(chatId, n);
+    // Играем звук через системный плеер Linux (обходит блокировку браузера)
+    // Проигрываем звук (пробуем paplay, если его нет — aplay)
+  const soundPath = path.join(__dirname, 'notification.wav');
+
+  
+  if (process.platform === 'win32') {
+    // Windows: используем встроенный PowerShell
+    const psCommand = `(New-Object Media.SoundPlayer "${soundPath}").PlaySync()`;
+    execFile('powershell', ['-c', psCommand], (err) => {
+      if (err) console.error('Звук не проигран (Windows):', err.message);
+    });
+  } else {
+    // Linux и macOS: пробуем paplay, затем aplay
+    execFile('paplay', [soundPath], (err) => {
+      if (err) {
+        execFile('aplay', [soundPath], (err2) => {
+          if (err2) console.error('Звук не проигран (Linux):', err2.message);
+        });
+      }
+    });
+  }
+  n.show();
+});
+
+// Windows: без AppUserModelID уведомления могут не показываться
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.fnlink.app');
+}
+
+
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.whenReady().then(() => {
   if (!gotSingleInstanceLock) return; // это лишний экземпляр, он закрывается
   // Права для страницы: только уведомления и копирование в буфер обмена,

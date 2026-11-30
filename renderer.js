@@ -1402,8 +1402,6 @@ async function enterChat() {
   renderChatList();
   await ensureMyKeyPair();
   connectWs();
-  await ensureMyKeyPair();
-  connectWs();
   
   // Запускаем пуши для Android
   if (typeof initPushNotifications === 'function') {
@@ -1494,17 +1492,28 @@ function switchChat(chatId, label) {
 }
 
 // --- WebSocket ---
+// --- WebSocket ---
 function connectWs() {
   setStatus(false, 'подключение...');
-  // токен первым сообщением, а не в адресе: адрес попадает в логи nginx
+  
+  if (ws) {
+    ws.onclose = null;
+    ws.onerror = null;
+    ws.onmessage = null;
+    ws.close();
+  }
+
   ws = new WebSocket(`${serverWs}/ws`);
 
   ws.onopen = () => {
-    ws.send(JSON.stringify({ type: 'auth', token }));
-    setStatus(true, 'онлайн');
-    if (currentChat) {
-      ws.send(JSON.stringify({ type: 'history', chat: currentChat }));
-      historyLoaded.add(currentChat);
+    // Проверяем, что соединение действительно открыто (защита от CONNECTING state)
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'auth', token }));
+      setStatus(true, 'онлайн');
+      if (currentChat) {
+        ws.send(JSON.stringify({ type: 'history', chat: currentChat }));
+        historyLoaded.add(currentChat);
+      }
     }
   };
 
@@ -1518,7 +1527,12 @@ function connectWs() {
   };
 
   ws.onmessage = (event) => {
-    const data = JSON.parse(event.data);
+    let data;
+    try {
+      data = JSON.parse(event.data);
+    } catch {
+      return;
+    }
 
     if (data.type === 'presence') {
       onlineUsers = new Set(data.online.filter((u) => u !== myUsername));
@@ -1541,7 +1555,6 @@ function connectWs() {
     }
 
     if (data.type === 'badges_changed') {
-      // на сервере изменили плашки: перечитываем определения и профили
       loadBadges()
         .then(refreshProfilesCache)
         .then(() => {
@@ -1566,7 +1579,6 @@ function connectWs() {
       messagesByChat[chatId].push(data.message);
       if (chatId === currentChat) renderMessages();
       
-      // Вызываем уведомление только если сообщение не от нас самих
       if (data.message.from !== myUsername) {
         notifyIncomingMessage(chatId, data.message);
       }
@@ -1587,21 +1599,19 @@ function connectWs() {
       console.error('Сервер:', data.message);
       if (!isQuietServerError(data.message) && !(typeof data.message === 'string' && data.message.startsWith('Неверный токен'))) {
         showToast(data.message);
-        // сообщение не ушло: возвращаем текст в поле, если там ещё ничего не набрано
         if (lastSent && Date.now() - lastSent.at < 4000 && lastSent.chat === currentChat && !messageInput.value) {
           messageInput.value = lastSent.text;
         }
         lastSent = null;
       }
-      // токен истёк или недействителен: выходим, чтобы не переподключаться бесконечно
       if (typeof data.message === 'string' && data.message.startsWith('Неверный токен')) {
         localStorage.removeItem('mm_token');
         localStorage.removeItem('mm_username');
         location.reload();
       }
-    } // <--- закрывается if (data.type === 'error')
-  };  // <--- закрывается ws.onmessage
-}     // <--- ВОТ ЭТА СКОБКА ЗАКРЫВАЕТ САМУ ФУНКЦИЮ connectWs. ДОБАВЬ ЕЁ!
+    }
+  };
+}
 
 // Сообщения об ошибках сервера (раньше уходили только в консоль, и человек не понимал,
 // почему сообщение не отправилось).

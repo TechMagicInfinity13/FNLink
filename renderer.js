@@ -1794,4 +1794,59 @@ sendForm.addEventListener('submit', async (e) => {
   }
 });
 
+
+// ==========================================
+// FCM PUSH УВЕДОМЛЕНИЯ (Android)
+// ==========================================
+async function initPushNotifications() {
+  const cap = window.Capacitor;
+  if (!cap || !cap.getPlatform || cap.getPlatform() !== 'android') return;
+
+  const PushNotifications = cap.Plugins && cap.Plugins.PushNotifications;
+  if (!PushNotifications) {
+    console.warn('Плагин PushNotifications не найден');
+    return;
+  }
+
+  try {
+    // 1. Запрашиваем разрешение
+    const perm = await PushNotifications.requestPermissions();
+    if (perm.receive !== 'granted') {
+      console.log('Пользователь запретил push-уведомления');
+      return;
+    }
+
+    // 2. Регистрируемся в FCM
+    await PushNotifications.register();
+
+    // 3. Ловим токен и отправляем на сервер
+    PushNotifications.addListener('registration', async (token) => {
+      console.log('FCM Токен получен:', token.value);
+      try {
+        await authFetch('/api/fcm-token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: token.value }),
+        });
+        console.log('FCM Токен сохранён на сервере');
+      } catch (err) {
+        console.error('Ошибка отправки токена на сервер:', err);
+      }
+    });
+
+    PushNotifications.addListener('registrationError', (error) => {
+      console.error('Ошибка регистрации FCM:', error);
+    });
+
+    PushNotifications.addListener('pushNotificationReceived', (notification) => {
+      console.log('Push получен (приложение открыто):', notification);
+    });
+
+  } catch (err) {
+    console.error('Ошибка инициализации push:', err);
+  }
+}
+
+
+
 tryAutoLogin();

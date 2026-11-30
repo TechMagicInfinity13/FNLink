@@ -1402,6 +1402,13 @@ async function enterChat() {
   renderChatList();
   await ensureMyKeyPair();
   connectWs();
+  await ensureMyKeyPair();
+  connectWs();
+  
+  // Запускаем пуши для Android
+  if (typeof initPushNotifications === 'function') {
+    initPushNotifications();
+  }
 }
 
 async function loadContacts() {

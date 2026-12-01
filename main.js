@@ -261,7 +261,11 @@ ipcMain.on('fnlink-notify', (_event, payload) => {
   activeNotifications.set(chatId, n);
     // Играем звук через системный плеер Linux (обходит блокировку браузера)
     // Проигрываем звук (пробуем paplay, если его нет — aplay)
-  const soundPath = path.join(__dirname, 'notification.wav');
+  // В собранном приложении (app.isPackaged) звук лежит в resources,
+  // а при запуске через npm start — рядом с main.js
+  const soundPath = app.isPackaged 
+    ? path.join(process.resourcesPath, 'notification.wav')
+    : path.join(__dirname, 'notification.wav');
 
   
   if (process.platform === 'win32') {

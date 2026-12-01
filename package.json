@@ -23,13 +23,16 @@
     "electron": "^31.0.0",
     "electron-builder": "^26.13.0"
   },
-  "build": {
+    "build": {
     "appId": "com.techmagicinfinity.fnlink",
     "productName": "FNLink",
     "files": [
       "**/*",
       "!**/node_modules/electron-builder${/*}",
       "!mobile/**"
+    ],
+    "extraResources": [
+      "notification.wav"
     ],
     "directories": {
       "output": "dist"

@@ -3,6 +3,7 @@ const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
+const player = require('play-sound')();
 
 
 // AppImage на части Linux-систем падает из-за SUID sandbox, поэтому
@@ -261,35 +262,20 @@ ipcMain.on('fnlink-notify', (_event, payload) => {
   activeNotifications.set(chatId, n);
     // Играем звук через системный плеер Linux (обходит блокировку браузера)
     // Проигрываем звук (пробуем paplay, если его нет — aplay)
-  // В собранном приложении (app.isPackaged) звук лежит в resources,
-  // а при запуске через npm start — рядом с main.js
-  const soundPath = app.isPackaged 
-    ? path.join(process.resourcesPath, 'notification.wav')
-    : path.join(__dirname, 'notification.wav');
+  const soundPath = path.join(__dirname, 'notification.wav');
 
   
   if (process.platform === 'win32') {
-    // Windows: используем встроенный PowerShell
-    const psCommand = `(New-Object Media.SoundPlayer "${soundPath}").PlaySync()`;
-    execFile('powershell', ['-c', psCommand], (err) => {
-      if (err) console.error('Звук не проигран (Windows):', err.message);
-    });
-  } else {
-    // Linux и macOS: пробуем paplay, затем aplay
-    execFile('paplay', [soundPath], (err) => {
-      if (err) {
-        execFile('aplay', [soundPath], (err2) => {
-          if (err2) console.error('Звук не проигран (Linux):', err2.message);
-        });
-      }
+    player.play(soundPath, (err) => {
+      if (err) console.error('Звук не проигран (Windows):', err);
     });
   }
-  n.show();
-});
+    n.show();
+  });
 
 // Windows: без AppUserModelID уведомления могут не показываться
 if (process.platform === 'win32') {
-  app.setAppUserModelId('com.fnlink.app');
+  app.setAppUserModelId('com.techmagicinfinity.fnlink');
 }
 
 

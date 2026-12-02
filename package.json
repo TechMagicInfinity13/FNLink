@@ -1,6 +1,6 @@
 {
   "name": "fnlink",
-  "version": "1.5.6",
+  "version": "1.4.9",
   "private": true,
   "description": "PC-клиент микро-мессенджера",
   "author": "TechMagicInfinity <my-email@email.com>",
@@ -17,22 +17,20 @@
     "release": "electron-builder --publish always"
   },
   "dependencies": {
-    "electron-updater": "^6.3.0"
+    "electron-updater": "^6.3.0",
+    "play-sound": "^1.1.6"
   },
   "devDependencies": {
     "electron": "^31.0.0",
     "electron-builder": "^26.13.0"
   },
-    "build": {
+  "build": {
     "appId": "com.techmagicinfinity.fnlink",
     "productName": "FNLink",
     "files": [
       "**/*",
       "!**/node_modules/electron-builder${/*}",
       "!mobile/**"
-    ],
-    "extraResources": [
-      "notification.wav"
     ],
     "directories": {
       "output": "dist"
@@ -49,10 +47,14 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
     },
     "linux": {
-      "target": ["AppImage", "deb"],
+      "target": [
+        "AppImage",
+        "deb"
+      ],
       "category": "Network"
     },
     "toolsets": {

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=FNLink
+Comment=Мессенджер FNLink
+Exec=fnlink
+Icon=fnlink
+Terminal=false
+Categories=Network;InstantMessaging;Chat;

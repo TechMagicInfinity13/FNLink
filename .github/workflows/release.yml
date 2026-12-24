@@ -1,0 +1,165 @@
+name: Build and Release
+
+# Как выпустить версию:
+#   1. Поднимите version в корневом Cargo.toml (раздел [workspace.package]) и закоммитьте в main.
+#   2. Actions -> Build and Release -> Run workflow.
+# Либо запушьте тег vX.Y.Z (он обязан совпадать с версией в Cargo.toml).
+#
+# В релизе для Linux будут .deb и .AppImage, для Windows .zip с fnlink.exe.
+#
+# Что произойдёт: создастся релиз v<версия> (пока идёт сборка он помечен как pre-release),
+# соберутся Windows и Linux, файлы прикрепятся к релизу, и в конце релиз станет обычным (latest).
+# Android собирается отдельным workflow «Android APK» и дописывается в тот же релиз.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Перезаписать файлы, даже если релиз этой версии уже опубликован'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+# два выпуска одновременно не нужны
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    name: Версия и релиз
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Определить версию и создать релиз
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['workspace']['package']['version'])")
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Версия в Cargo.toml должна быть вида 1.2.3, а там: $VERSION"
+            exit 1
+          fi
+          TAG="v$VERSION"
+
+          # тег, который запустил сборку, должен совпадать с версией в Cargo.toml
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "$TAG" ]; then
+            echo "::error::Тег $GITHUB_REF_NAME не совпадает с версией в Cargo.toml ($VERSION). Поднимите версию или удалите тег."
+            exit 1
+          fi
+
+          if PRE=$(gh release view "$TAG" --json isPrerelease --jq '.isPrerelease' 2>/dev/null); then
+            # релиз уже есть. Ручной запуск без force защищает от забытого повышения версии:
+            # иначе мы тихо затёрли бы файлы уже опубликованной версии.
+            if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$PRE" = "false" ] && [ "$FORCE" != "true" ]; then
+              echo "::error::Релиз $TAG уже опубликован. Поднимите version в Cargo.toml или запустите с галочкой force."
+              exit 1
+            fi
+            echo "Релиз $TAG уже существует, дополняем его файлами."
+          else
+            gh release create "$TAG" --prerelease --target "$GITHUB_SHA" --title "FNLink $TAG" --generate-notes
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Сборка (${{ matrix.name }})
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04      # не самый новый Ubuntu: бинарник запустится и на более старых дистрибутивах
+            name: linux-x64
+          - os: windows-latest
+            name: windows-x64
+    runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Системные библиотеки (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libfreetype-dev libxkbcommon-dev libx11-dev libwayland-dev squashfs-tools
+
+      - name: Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version
+
+      - name: Кэш сборки
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: release-${{ matrix.name }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: release-${{ matrix.name }}-
+
+      - name: Привести Cargo.lock в соответствие с версией
+        run: |
+          # Вы меняете version только в Cargo.toml, а в Cargo.lock записана версия программы тоже.
+          # Эта команда обновляет только записи самой программы, версии зависимостей не трогает.
+          cargo update --workspace
+
+      - name: Собрать
+        shell: bash
+        run: |
+          PKGS=(-p fnlink-client)
+          cargo build --release --locked "${PKGS[@]}"
+
+      - name: Упаковать клиент (Linux), .deb и AppImage
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p dist
+          bash packaging/linux/build-deb.sh "$VERSION" target/release/fnlink dist
+          bash packaging/linux/build-appimage.sh "$VERSION" target/release/fnlink dist
+          ls -la dist
+
+      - name: Упаковать клиент (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist, stage/FNLink | Out-Null
+          Copy-Item target/release/fnlink.exe stage/FNLink/
+          Copy-Item README.md stage/FNLink/
+          Compress-Archive -Path stage/FNLink -DestinationPath "dist/FNLink-$env:TAG-${{ matrix.name }}.zip" -Force
+
+      - name: Прикрепить к релизу
+        shell: bash
+        run: gh release upload "$TAG" dist/* --clobber
+
+  publish:
+    name: Опубликовать релиз
+    needs: [prepare, build]
+    runs-on: ubuntu-22.04
+    steps:
+      # checkout нужен gh, чтобы понять, в каком репозитории работать
+      - uses: actions/checkout@v4
+      - name: Снять пометку pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: gh release edit "$TAG" --prerelease=false --latest

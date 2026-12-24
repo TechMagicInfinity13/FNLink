@@ -6,8 +6,8 @@
 ![Главный экран](docs/img/chat-light.png)
 
 ## Скачать
-Готовые сборки для Windows и Linux лежат на странице [Releases](https://github.com/TechMagicInfinity13/FNLink/releases):
-клиент (`FNLink-…`). Распакуйте и запустите, установка не нужна. При входе укажите адрес вашего сервера FNLink.
+Готовые сборки лежат на странице [Releases](https://github.com/TechMagicInfinity13/FNLink/releases):
+клиент для Windows (`.zip`: распаковать и запустить `fnlink.exe`) и для Linux (`.deb`: `sudo apt install ./файл.deb`; или `.AppImage`: сделать исполняемым и запустить). При входе укажите адрес вашего сервера FNLink.
 Как выпускаются версии: [docs/releases.md](docs/releases.md). Прежняя версия на Electron сохранена в ветке `electron-legacy`.
 
 ## Быстрый старт из исходников

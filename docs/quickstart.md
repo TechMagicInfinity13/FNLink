@@ -2,7 +2,7 @@
 
 ## Готовые сборки
 Если вам не нужно собирать самому: на странице [Releases](https://github.com/TechMagicInfinity13/FNLink/releases) лежат
-архивы для Windows и Linux (клиент `FNLink-…`). Распакуйте и запустите; при входе укажите адрес вашего сервера FNLink.
+клиент для Windows (`.zip`: распаковать и запустить `fnlink.exe`) и для Linux (`.deb`: `sudo apt install ./файл.deb`; `.AppImage`: `chmod +x файл.AppImage` и запустить). При входе укажите адрес вашего сервера FNLink.
 Остальное в этом разделе нужно только для сборки из исходников. Как выпускаются версии: [releases.md](releases.md).
 
 ## Что нужно

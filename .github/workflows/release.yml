@@ -49,7 +49,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force }}
         run: |
-          VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['workspace']['package']['version'])")
+          # версия из [workspace.package] в Cargo.toml (без Python: на раннере он старый и без tomllib)
+          VERSION=$(awk '/^\[workspace\.package\]/{f=1; next} /^\[/{f=0} f && /^version[ \t]*=/{sub(/\r$/,""); split($0,a,"\""); print a[2]; exit}' Cargo.toml)
           if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Версия в Cargo.toml должна быть вида 1.2.3, а там: $VERSION"
             exit 1

@@ -1,0 +1,14 @@
+# Синяя тёмная в духе Telegram Night.
+id = "blue"
+name = "Синяя"
+base = "dark"
+order = 25
+
+[colors]
+bg = "#17212B"
+canvas = "#0E1621"
+text = "#F5F5F5"
+rail = "#0E1621"
+accent = "#5288C1"
+primary = "#2C74B3"
+bubble_mine = "#2B5278"

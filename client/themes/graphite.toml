@@ -1,0 +1,11 @@
+# Нейтральная тёмная: графит с янтарным акцентом.
+id = "graphite"
+name = "Графит"
+base = "dark"
+order = 30
+
+[colors]
+bg = "#1D1E20"
+text = "#E6E6E3"
+rail = "#141516"
+accent = "#C79A4B"

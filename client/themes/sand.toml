@@ -1,0 +1,11 @@
+# Тёплая светлая: песок и коричневые чернила.
+id = "sand"
+name = "Песок"
+base = "light"
+order = 15
+
+[colors]
+bg = "#F1E9DA"
+text = "#2B2418"
+rail = "#3A3022"
+accent = "#C58B2C"

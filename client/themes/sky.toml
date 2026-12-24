@@ -1,0 +1,14 @@
+# Синяя светлая в духе Telegram: белый список, голубоватая переписка, синяя рейка.
+id = "sky"
+name = "Небо"
+base = "light"
+order = 16
+
+[colors]
+bg = "#FFFFFF"
+canvas = "#E7EEF4"
+text = "#17212B"
+rail = "#2A6CA8"
+accent = "#3390EC"
+primary = "#2C74B3"
+bubble_mine = "#D2E7FB"

@@ -1,0 +1,3968 @@
+import { ScrollView, ListView, Palette } from "std-widgets.slint";
+
+// FNLink — интерфейс.
+// Десктоп: [рейка 64] [список 300] [правая область].
+// Телефон: один экран за раз, папки превращаются в «чипы» под поиском.
+
+export struct ChatItem {
+    id: int,
+    nick: string,
+    username: string,
+    initial: string,
+    tone: int,
+    last: string,
+    time: string,
+    unread: int,
+    online: bool,
+    group: bool,
+    photo: image,
+    has-photo: bool,
+}
+
+export struct MsgItem {
+    text: string,
+    mine: bool,
+    time: string,
+    day: string,       // непустое — над сообщением разделитель даты («Сегодня», «Вчера», «12 марта»)
+    tight: bool,       // продолжает серию сообщений одного автора: меньше отступ сверху
+    show-time: bool,   // время и галочки только у последнего сообщения серии
+    status: int,       // 0 не моё, 1 отправлено, 2 прочитано
+    sender: string,    // в групповых чатах: ник автора (у чужих сообщений)
+    id: int,
+    has-reply: bool,   // это ответ на другое сообщение
+    reply-id: int,     // id сообщения, на которое ответили
+    reply-name: string,
+    reply-text: string,
+    reply-deleted: bool,
+    fwd: string,       // непустое — сообщение переслано, здесь ник первого автора
+    edited: bool,
+    selected: bool,    // отмечено в режиме выбора
+    read-text: string, // для меню: «Прочитано в 14:32» / «Не прочитано» (только у своих в личных чатах)
+    can-edit: bool,
+    can-delete: bool,
+}
+
+export struct UserItem {
+    id: int,
+    nick: string,
+    username: string,
+    initial: string,
+    tone: int,
+    photo: image,
+    has-photo: bool,
+}
+
+export struct RequestItem {
+    request-id: int,
+    nick: string,
+    username: string,
+    initial: string,
+    tone: int,
+    photo: image,
+    has-photo: bool,
+}
+
+// Участник группы. Флаги can-* уже учитывают роль и права зрителя.
+export struct MemberItem {
+    user-id: int,
+    nick: string,
+    initial: string,
+    tone: int,
+    photo: image,
+    has-photo: bool,
+    role-text: string,
+    status: string,
+    online: bool,
+    is-me: bool,
+    can-mute: bool,
+    can-unmute: bool,
+    can-kick: bool,
+    can-ban: bool,
+    can-promote: bool,
+    can-demote: bool,
+    can-perms: bool,
+    can-transfer: bool,
+}
+
+export struct PermItem {
+    label: string,
+    on: bool,
+    enabled: bool,
+}
+
+export struct FolderItem {
+    id: int,
+    name: string,
+    count-text: string,
+    unread: int,
+}
+
+export struct PickItem {
+    nick: string,
+    username: string,
+    initial: string,
+    tone: int,
+    selected: bool,
+}
+
+// Набор цветов темы. Заполняется из Rust (src/themes.rs), в интерфейсе заданных цветов нет.
+export struct ThemeColors {
+    rail: color,
+    rail-hover: color,
+    rail-text: color,
+    rail-active: color,
+    rail-active-text: color,
+    chip-bg: color,
+    chip-fg: color,
+    logo-bg: color,
+    logo-fg: color,
+    paper: color,
+    canvas: color,
+    field: color,
+    ink: color,
+    muted: color,
+    line: color,
+    line-strong: color,
+    hover: color,
+    selected: color,
+    attn: color,
+    on-attn: color,
+    online: color,
+    primary: color,
+    primary-pressed: color,
+    on-primary: color,
+    bubble-mine: color,
+    bubble-other: color,
+    selection: color,
+    read: color,
+    av0: color,
+    av1: color,
+    av2: color,
+    av3: color,
+    av4: color,
+    av5: color,
+}
+
+// Карточка темы в настройках
+export struct ThemeItem {
+    id: string,
+    name: string,
+    desc: string,
+    dark: bool,
+    bg: color,
+    rail: color,
+    bubble: color,
+    primary: color,
+}
+
+// Палитра: у каждого токена светлое и тёмное значение. Один смысл на каждый акцент:
+//   голубой (online)  — только «человек в сети»
+//   красно-оранжевый (attn) — только «требует внимания»: непрочитанное, заявки, ошибки, удаление
+//   primary — основное действие и выбранное состояние (чернильный / светлый в тёмной теме)
+// Токены читаются из текущей темы (root.c). Сам интерфейс про конкретные темы ничего не знает:
+// чтобы добавить тему, достаточно файла в client/themes/.
+export global Theme {
+    in-out property <ThemeColors> c;
+    out property <color> rail: root.c.rail;
+    out property <color> rail-hover: root.c.rail-hover;
+    out property <color> rail-text: root.c.rail-text;
+    out property <color> rail-active: root.c.rail-active;
+    out property <color> rail-active-text: root.c.rail-active-text;
+    out property <color> chip-bg: root.c.chip-bg;
+    out property <color> chip-fg: root.c.chip-fg;
+    out property <color> logo-bg: root.c.logo-bg;
+    out property <color> logo-fg: root.c.logo-fg;
+    out property <color> paper: root.c.paper;
+    out property <color> canvas: root.c.canvas;
+    out property <color> field: root.c.field;
+    out property <color> ink: root.c.ink;
+    out property <color> muted: root.c.muted;
+    out property <color> line: root.c.line;
+    out property <color> line-strong: root.c.line-strong;
+    out property <color> hover: root.c.hover;
+    out property <color> selected: root.c.selected;
+    out property <color> attn: root.c.attn;
+    out property <color> on-attn: root.c.on-attn;
+    out property <color> online: root.c.online;
+    out property <color> primary: root.c.primary;
+    out property <color> primary-pressed: root.c.primary-pressed;
+    out property <color> on-primary: root.c.on-primary;
+    out property <color> bubble-mine: root.c.bubble-mine;
+    out property <color> bubble-other: root.c.bubble-other;
+    out property <color> selection: root.c.selection;
+    out property <color> read: root.c.read;
+    // цвета аватарок: приглушённые, без голубого (он занят под «в сети»)
+    public pure function avatar(t: int) -> color {
+        if (t == 0) {
+            return root.c.av0;
+        }
+        if (t == 1) {
+            return root.c.av1;
+        }
+        if (t == 2) {
+            return root.c.av2;
+        }
+        if (t == 3) {
+            return root.c.av3;
+        }
+        if (t == 4) {
+            return root.c.av4;
+        }
+        return root.c.av5;
+    }
+}
+
+// ─────────── общее состояние и команды (реализуются в Rust) ───────────
+export global Backend {
+    // оформление: 0 как в системе, 1 светлое, 2 тёмное
+    in-out property <string> theme-id: "system";
+    in-out property <[ThemeItem]> themes;
+    in-out property <bool> dark: false; // тёмная ли текущая тема (выставляет Rust)
+
+    in-out property <bool> logged-in: false;
+    in-out property <bool> restoring: false;
+    in-out property <bool> busy: false;
+    in-out property <bool> connected: true;
+    in-out property <string> error;
+    in-out property <string> server;
+
+    // что показано справа: 0 чат или заглушка, 1 друзья, 2 настройки
+    in-out property <int> view: 0;
+    in-out property <string> me-nick;
+    in-out property <string> me-username;
+    in-out property <string> me-initial;
+    in-out property <int> me-tone: 0;
+    in-out property <bool> me-username-temp: false; // юзернейм ещё автоматический (user_12345678)
+
+    in-out property <[ChatItem]> chats;
+    in-out property <bool> chats-loading: false;
+    in-out property <string> list-error;
+    in-out property <int> total-unread: 0;
+    in-out property <[FolderItem]> folders;
+    in-out property <int> folder: 0; // 0 — «Все»
+    in-out property <string> folder-name;
+    in-out property <string> query;
+    in-out property <bool> search-focused: false;
+    in-out property <string> remote-username; // непустое — предложить поиск на сервере
+    in-out property <bool> unread-only: false;
+
+    in-out property <[MsgItem]> messages;
+    in-out property <int> messages-version: 0;
+    in-out property <bool> messages-loading: false;
+    in-out property <int> peer-id: 0;
+    in-out property <string> peer-nick;
+    in-out property <string> peer-username;
+    in-out property <string> peer-initial;
+    in-out property <int> peer-tone: 0;
+    in-out property <bool> peer-online: false;
+    in-out property <string> peer-status; // «в сети» / «был(а) 5 мин назад»
+    in-out property <bool> chat-is-group: false;
+    in-out property <string> chat-readonly; // непустое — писать нельзя (причина)
+    in-out property <string> draft;
+    in-out property <string> chat-error;
+
+    in-out property <[RequestItem]> requests;
+    in-out property <string> friends-query;
+    in-out property <bool> search-found: false;
+    in-out property <UserItem> search-user;
+    in-out property <string> friends-info;
+
+    in-out property <string> settings-info;
+    in-out property <bool> editor-open: false;
+    in-out property <int> editor-id: 0;
+    in-out property <string> editor-name;
+    in-out property <[PickItem]> editor-picks;
+    in-out property <string> folder-error;
+
+    // профиль: аватарка и «о себе»
+    in-out property <image> me-photo;
+    in-out property <bool> me-has-photo: false;
+    in-out property <string> me-bio;
+    in-out property <bool> avatar-busy: false;
+    in-out property <image> peer-photo;
+    in-out property <bool> peer-has-photo: false;
+    in-out property <string> peer-bio;
+    in-out property <string> peer-handle; // «@username» или пусто
+    in-out property <bool> profile-open: false; // справа от личного чата открыта плашка с профилем
+    callback pick-avatar();
+    callback remove-avatar();
+    callback save-bio(string);
+
+    // действия с сообщениями
+    in-out property <bool> menu-open: false;
+    in-out property <bool> reply-active: false;
+    in-out property <string> reply-name;
+    in-out property <string> reply-text;
+    in-out property <bool> edit-active: false;
+    in-out property <bool> selecting: false;
+    in-out property <int> selected-count: 0;
+    in-out property <bool> selection-can-delete: false;
+    in-out property <bool> forward-open: false;
+    in-out property <[PickItem]> forward-picks;
+    in-out property <int> forward-count: 0;
+    in-out property <string> forward-error;
+    in-out property <bool> confirm-open: false;
+    in-out property <string> confirm-text;
+    // переход к сообщению (клик по цитате): подсветка гаснет сама
+    in-out property <int> jump-target: 0;
+    in-out property <int> jump-seq: 0;
+    callback jump-request(int);
+    callback msg-action(int, string); // id сообщения и действие: reply, edit, forward, select, delete
+    callback toggle-select(int);
+    callback cancel-select();
+    callback delete-selected();
+    callback forward-selected();
+    callback cancel-reply();
+    callback cancel-edit();
+    callback forward-toggle(int);
+    callback forward-confirm();
+    callback forward-cancel();
+    callback confirm-yes();
+    callback confirm-no();
+
+    callback login(string, string, string);
+    callback register(string, string, string, string);
+    // группы
+    in-out property <string> group-name;
+    in-out property <string> group-count-text;
+    in-out property <bool> group-can-rename: false;
+    in-out property <bool> group-can-add: false;
+    in-out property <bool> group-is-owner: false;
+    in-out property <[MemberItem]> group-members;
+    in-out property <[UserItem]> group-banned;
+    in-out property <int> member-open: 0;
+    in-out property <string> group-error;
+    in-out property <bool> perm-open: false;
+    in-out property <bool> perm-is-new: false;
+    in-out property <string> perm-nick;
+    in-out property <[PermItem]> perm-items;
+    in-out property <bool> group-add-open: false;
+    in-out property <[PickItem]> group-add-picks;
+    in-out property <string> new-group-name;
+    in-out property <[PickItem]> new-group-picks;
+    in-out property <string> new-group-error;
+    callback open-group-info();
+    callback group-rename(string);
+    callback member-action(int, string, int);
+    callback toggle-perm(int);
+    callback save-perms();
+    callback cancel-perms();
+    callback group-add-start();
+    callback group-add-toggle(int);
+    callback group-add-confirm();
+    callback group-add-cancel();
+    callback leave-group();
+    callback delete-group();
+    callback new-group-start();
+    callback new-group-toggle(int);
+    callback create-group(string);
+    callback logout();
+    callback retry();
+    callback theme-changed(string);
+
+    callback search-changed(string);
+    callback select-folder(int);
+    callback unread-only-changed(bool);
+    callback open-chat(int);
+    callback close-chat();
+    callback send-message(string);
+
+    callback find-user(string);
+    callback add-friend(string);
+    callback accept-request(int);
+    callback decline-request(int);
+
+    callback save-nick(string);
+    callback save-username(string);
+    callback new-folder();
+    callback edit-folder(int);
+    callback toggle-pick(int);
+    callback save-folder(string);
+    callback delete-folder(int);
+    callback cancel-folder();
+}
+
+// ─────────── иконки: контурные, 2px, скруглённые концы ───────────
+
+component IconUsers inherits Path {
+    in property <color> tint: Theme.ink;
+    width: 22px;
+    height: 22px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: root.tint;
+    stroke-width: 1.8px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    commands: "M 9 4.5 a 3.5 3.5 0 1 1 0 7 a 3.5 3.5 0 1 1 0 -7 Z M 2.5 20 c 0 -3.6 2.9 -6 6.5 -6 s 6.5 2.4 6.5 6 M 16 4.8 a 3.3 3.3 0 0 1 0 6.2 M 18 14.3 c 2.2 0.7 3.5 2.6 3.5 5.7";
+}
+
+component IconSliders inherits Path {
+    in property <color> tint: Theme.ink;
+    width: 22px;
+    height: 22px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: root.tint;
+    stroke-width: 1.8px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    commands: "M 4 8 H 8 M 14 8 H 20 M 11 5.5 a 2.5 2.5 0 1 1 0 5 a 2.5 2.5 0 1 1 0 -5 Z M 4 16 H 10 M 16 16 H 20 M 13 13.5 a 2.5 2.5 0 1 1 0 5 a 2.5 2.5 0 1 1 0 -5 Z";
+}
+
+component IconInfo inherits Path {
+    in property <color> tint: Theme.ink;
+    width: 22px;
+    height: 22px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: root.tint;
+    stroke-width: 1.8px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    commands: "M 12 3 A 9 9 0 1 1 11.99 3 Z M 12 11 L 12 17 M 12 7.5 L 12 7.6";
+}
+
+component IconBack inherits Path {
+    in property <color> tint: Theme.ink;
+    width: 22px;
+    height: 22px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: root.tint;
+    stroke-width: 1.8px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    commands: "M 15 5 L 8 12 L 15 19";
+}
+
+component IconClose inherits Path {
+    in property <color> tint: Theme.ink;
+    width: 22px;
+    height: 22px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: root.tint;
+    stroke-width: 1.8px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    commands: "M 6 6 L 18 18 M 18 6 L 6 18";
+}
+
+component IconSend inherits Path {
+    in property <color> tint: Theme.on-primary;
+    width: 22px;
+    height: 22px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: root.tint;
+    stroke-width: 2px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    commands: "M 12 19 V 5 M 6 11 L 12 5 L 18 11";
+}
+
+component IconPlus inherits Path {
+    in property <color> tint: Theme.ink;
+    width: 22px;
+    height: 22px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: root.tint;
+    stroke-width: 1.8px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    commands: "M 12 5 V 19 M 5 12 H 19";
+}
+
+component IconCheck inherits Path {
+    in property <color> tint: Theme.on-primary;
+    width: 16px;
+    height: 16px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: root.tint;
+    stroke-width: 3px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    commands: "M 5 12.5 L 10 17 L 19 7";
+}
+
+// ─────────── базовые элементы ───────────
+
+// Галочки у своих сообщений: одна — отправлено, две зелёные — прочитано
+component Ticks inherits Rectangle {
+    in property <bool> read: false;
+    width: 18px;
+    height: 14px;
+    if !root.read: Path {
+        width: 18px;
+        height: 14px;
+        viewbox-width: 18;
+        viewbox-height: 14;
+        stroke: Theme.muted;
+        stroke-width: 1.6px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M 3 8 L 7 12 L 15 4";
+    }
+    if root.read: Path {
+        width: 18px;
+        height: 14px;
+        viewbox-width: 18;
+        viewbox-height: 14;
+        stroke: Theme.read;
+        stroke-width: 1.6px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        commands: "M 1 8 L 5 12 L 13 4 M 8 12 L 16 4";
+    }
+}
+
+component Badge inherits Rectangle {
+    in property <int> value;
+    height: 18px;
+    width: max(18px, label.preferred-width + 10px);
+    border-radius: 9px;
+    background: Theme.attn;
+    label := Text {
+        text: root.value > 99 ? "99+" : "\{root.value}";
+        color: Theme.on-attn;
+        font-size: 11px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// Аватар. Голубая точка = человек в сети. Кольцо вырезает точку из фона под ней.
+component Avatar inherits Rectangle {
+    in property <string> initial;
+    in property <int> tone;
+    in property <length> size: 44px;
+    in property <bool> online: false;
+    in property <color> ring: Theme.paper;
+    in property <bool> square: false; // у групповых чатов аватар — скруглённый квадрат
+    in property <image> photo;
+    in property <bool> has-photo: false; // есть загруженное фото: вместо буквы показываем его
+    width: root.size;
+    height: root.size;
+    border-radius: root.square ? root.size * 0.28 : root.size / 2;
+    background: Theme.avatar(root.tone);
+    if !root.has-photo: Text {
+        text: root.initial;
+        color: white;
+        font-size: root.size * 0.4;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.has-photo: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: parent.border-radius;
+        clip: true;
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.photo;
+            image-fit: ImageFit.cover;
+        }
+    }
+    if root.online: Rectangle {
+        width: max(11px, root.size * 0.3);
+        height: self.width;
+        x: root.size - self.width + 2px;
+        y: root.size - self.height + 2px;
+        border-radius: self.width / 2;
+        background: Theme.online;
+        border-width: 2px;
+        border-color: root.ring;
+    }
+}
+
+// kind: 0 основная (чернильная), 1 вторичная (контур), 2 опасная (контур, цвет attn)
+component PButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <int> kind: 0;
+    callback clicked();
+    height: 40px;
+    border-radius: 8px;
+    opacity: root.enabled ? 1.0 : 0.45;
+    background: root.kind == 0 ? (ta.pressed ? Theme.primary-pressed : Theme.primary) : (ta.pressed ? Theme.selected : (ta.has-hover ? Theme.hover : transparent));
+    border-width: root.kind == 0 ? 0px : 1px;
+    border-color: root.kind == 2 ? Theme.attn : Theme.line-strong;
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            root.clicked();
+        }
+    }
+    Text {
+        text: root.text;
+        color: root.kind == 0 ? Theme.on-primary : (root.kind == 2 ? Theme.attn : Theme.ink);
+        font-size: 14px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+component Field inherits Rectangle {
+    in property <string> placeholder;
+    in property <InputType> input-type: InputType.text;
+    in property <bool> clearable: false;
+    in-out property <string> text <=> input.text;
+    out property <bool> has-focus: input.has-focus;
+    callback accepted();
+    callback edited(string);
+    callback cleared();
+    public function focus-input() {
+        input.focus();
+    }
+    height: 40px;
+    border-radius: 8px;
+    background: Theme.field;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.ink : Theme.line-strong;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: root.clearable ? 36px : 12px;
+        input := TextInput {
+            vertical-alignment: center;
+            color: Theme.ink;
+            font-size: 15px;
+            single-line: true;
+            input-type: root.input-type;
+            selection-background-color: Theme.selection;
+            selection-foreground-color: Theme.ink;
+            accepted => {
+                root.accepted();
+            }
+            edited => {
+                root.edited(self.text);
+            }
+        }
+    }
+    Text {
+        x: 12px;
+        height: parent.height;
+        text: root.placeholder;
+        color: Theme.muted;
+        font-size: 15px;
+        vertical-alignment: center;
+        visible: input.text == "";
+    }
+    if root.clearable && input.text != "": Rectangle {
+        x: parent.width - 36px;
+        width: 36px;
+        height: parent.height;
+        TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => {
+                root.cleared();
+            }
+        }
+        IconClose {
+            x: 9px;
+            y: (parent.height - self.height) / 2;
+            width: 18px;
+            height: 18px;
+            tint: Theme.muted;
+        }
+    }
+}
+
+// Квадратная кнопка с иконкой: 0 друзья, 1 настройки, 2 назад, 3 закрыть, 4 плюс, 5 информация
+component IconButton inherits Rectangle {
+    in property <int> kind: 0;
+    in property <bool> active: false;
+    in property <bool> dark: false;
+    in property <int> badge: 0;
+    callback clicked();
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    background: root.active ? (root.dark ? Theme.rail-active : Theme.selected) : (ta.has-hover ? (root.dark ? Theme.rail-hover : Theme.hover) : transparent);
+    property <color> tint: root.dark ? (root.active ? Theme.rail-active-text : Theme.rail-text) : Theme.ink;
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    if root.kind == 0: IconUsers {
+        x: 9px;
+        y: 9px;
+        tint: root.tint;
+    }
+    if root.kind == 1: IconSliders {
+        x: 9px;
+        y: 9px;
+        tint: root.tint;
+    }
+    if root.kind == 2: IconBack {
+        x: 9px;
+        y: 9px;
+        tint: root.tint;
+    }
+    if root.kind == 3: IconClose {
+        x: 9px;
+        y: 9px;
+        tint: root.tint;
+    }
+    if root.kind == 4: IconPlus {
+        x: 9px;
+        y: 9px;
+        tint: root.tint;
+    }
+    if root.kind == 5: IconInfo {
+        x: 9px;
+        y: 9px;
+        tint: root.tint;
+    }
+    if root.badge > 0: Badge {
+        x: parent.width - self.width + 4px;
+        y: -4px;
+        value: root.badge;
+    }
+}
+
+// Папка на вертикальной рейке (десктоп)
+component RailTab inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    in property <int> badge: 0;
+    callback clicked();
+    height: 48px;
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    Rectangle {
+        x: 6px;
+        y: 2px;
+        width: parent.width - 12px;
+        height: parent.height - 4px;
+        border-radius: 10px;
+        background: root.active ? Theme.rail-active : (ta.has-hover ? Theme.rail-hover : transparent);
+        Text {
+            x: 4px;
+            width: parent.width - 8px;
+            height: parent.height;
+            text: root.label;
+            color: root.active ? Theme.rail-active-text : Theme.rail-text;
+            font-size: 12px;
+            font-weight: root.active ? 700 : 500;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    if root.badge > 0: Badge {
+        x: parent.width - self.width - 2px;
+        y: 0px;
+        value: root.badge;
+    }
+}
+
+// Папка-«чип» (телефон)
+component FolderChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    in property <int> badge: 0;
+    callback clicked();
+    height: 32px;
+    width: row.preferred-width;
+    border-radius: 16px;
+    background: root.active ? Theme.primary : Theme.field;
+    border-width: root.active ? 0px : 1px;
+    border-color: Theme.line-strong;
+    TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    row := HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 6px;
+        Text {
+            text: root.label;
+            color: root.active ? Theme.on-primary : Theme.ink;
+            font-size: 14px;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+            max-width: 140px;
+        }
+        if root.badge > 0: VerticalLayout {
+            alignment: center;
+            Badge {
+                value: root.badge;
+            }
+        }
+    }
+}
+
+component EmptyState inherits Rectangle {
+    in property <string> title;
+    in property <string> hint;
+    in property <string> action;
+    callback action-clicked();
+    VerticalLayout {
+        alignment: center;
+        padding: 24px;
+        spacing: 8px;
+        Text {
+            text: root.title;
+            color: Theme.ink;
+            font-size: 16px;
+            font-weight: 700;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.hint;
+            color: Theme.muted;
+            font-size: 14px;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+        if root.action != "": HorizontalLayout {
+            alignment: center;
+            padding-top: 8px;
+            PButton {
+                width: 210px;
+                text: root.action;
+                clicked => {
+                    root.action-clicked();
+                }
+            }
+        }
+    }
+}
+
+component SkeletonRow inherits Rectangle {
+    height: 64px;
+    opacity: 0.55 + 0.25 * sin(animation-tick() / 1.2s * 360deg);
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 44px;
+                height: 44px;
+                border-radius: 22px;
+                background: Theme.line;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 8px;
+            Rectangle {
+                width: 120px;
+                height: 12px;
+                border-radius: 6px;
+                background: Theme.line;
+            }
+            Rectangle {
+                width: 180px;
+                height: 10px;
+                border-radius: 5px;
+                background: Theme.line;
+            }
+        }
+    }
+}
+
+// ─────────── вход / регистрация ───────────
+
+component AuthPage inherits Rectangle {
+    property <bool> register-mode: false;
+    property <string> a-user;
+    property <string> a-nick;
+    property <string> a-pw;
+    property <string> a-pw2;
+    background: Theme.paper;
+
+    function submit() {
+        if (Backend.busy) {
+            return;
+        }
+        if (root.register-mode) {
+            Backend.register(Backend.server, root.a-nick, root.a-pw, root.a-pw2);
+        } else {
+            Backend.login(Backend.server, root.a-user, root.a-pw);
+        }
+    }
+
+    if Backend.restoring: Text {
+        text: "Подключаемся…";
+        color: Theme.muted;
+        font-size: 15px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    if !Backend.restoring: ScrollView {
+        VerticalLayout {
+            alignment: center;
+            padding: 24px;
+            HorizontalLayout {
+                alignment: center;
+                VerticalLayout {
+                    width: min(400px, root.width - 48px);
+                    spacing: 12px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 56px;
+                            height: 56px;
+                            border-radius: 14px;
+                            background: Theme.logo-bg;
+                            Text {
+                                text: "FN";
+                                color: Theme.logo-fg;
+                                font-size: 22px;
+                                font-weight: 800;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    Text {
+                        text: root.register-mode ? "Регистрация" : "Вход";
+                        font-size: 24px;
+                        font-weight: 700;
+                        color: Theme.ink;
+                        horizontal-alignment: center;
+                    }
+                    Rectangle {
+                        height: 4px;
+                    }
+                    Field {
+                        placeholder: "Адрес сервера";
+                        text <=> Backend.server;
+                    }
+                    if !root.register-mode: Field {
+                        placeholder: "Ник";
+                        text <=> root.a-user;
+                    }
+                    if root.register-mode: Field {
+                        placeholder: "Ник";
+                        text <=> root.a-nick;
+                    }
+                    Field {
+                        placeholder: "Пароль";
+                        input-type: InputType.password;
+                        text <=> root.a-pw;
+                        accepted => {
+                            if (!root.register-mode) {
+                                root.submit();
+                            }
+                        }
+                    }
+                    if root.register-mode: Field {
+                        placeholder: "Пароль ещё раз";
+                        input-type: InputType.password;
+                        text <=> root.a-pw2;
+                        accepted => {
+                            root.submit();
+                        }
+                    }
+                    if Backend.error != "": Text {
+                        text: Backend.error;
+                        color: Theme.attn;
+                        font-size: 14px;
+                        wrap: word-wrap;
+                    }
+                    PButton {
+                        text: Backend.busy ? "Подождите…" : (root.register-mode ? "Создать аккаунт" : "Войти");
+                        enabled: !Backend.busy;
+                        clicked => {
+                            root.submit();
+                        }
+                    }
+                    PButton {
+                        kind: 1;
+                        text: root.register-mode ? "У меня уже есть аккаунт" : "Создать аккаунт";
+                        clicked => {
+                            Backend.error = "";
+                            root.register-mode = !root.register-mode;
+                        }
+                    }
+                    if root.register-mode: Text {
+                        text: "Ник должен быть уникальным: по нему вы будете входить. @username для поиска задаётся в настройках.";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ─────────── рейка: значок, друзья, папки, настройки (десктоп) ───────────
+
+component Rail inherits Rectangle {
+    background: Theme.rail;
+    VerticalLayout {
+        // значок: квадрат под логотип. Чтобы поставить свой, замените Text на
+        // Image { source: @image-url("logo.png"); }
+        Rectangle {
+            height: 56px;
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 10px;
+                background: Theme.chip-bg;
+                Text {
+                    text: "FN";
+                    color: Theme.chip-fg;
+                    font-size: 16px;
+                    font-weight: 800;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        // кнопка друзей — на одной линии с поиском
+        Rectangle {
+            height: 56px;
+            IconButton {
+                kind: 0;
+                dark: true;
+                active: Backend.view == 1;
+                badge: Backend.requests.length;
+                clicked => {
+                    Backend.view = Backend.view == 1 ? 0 : 1;
+                }
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.rail-hover;
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding-top: 6px;
+                alignment: start;
+                RailTab {
+                    label: "Все";
+                    active: Backend.folder == 0;
+                    badge: Backend.total-unread;
+                    clicked => {
+                        Backend.select-folder(0);
+                    }
+                }
+                for f in Backend.folders: RailTab {
+                    label: f.name;
+                    active: Backend.folder == f.id;
+                    badge: f.unread;
+                    clicked => {
+                        Backend.select-folder(f.id);
+                    }
+                }
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.rail-hover;
+        }
+        Rectangle {
+            height: 64px;
+            IconButton {
+                kind: 1;
+                dark: true;
+                active: Backend.view == 2;
+                clicked => {
+                    Backend.view = Backend.view == 2 ? 0 : 2;
+                }
+            }
+        }
+    }
+}
+
+// ─────────── список чатов ───────────
+
+component ChatRow inherits Rectangle {
+    in property <ChatItem> item;
+    in property <bool> selected;
+    callback clicked();
+    height: 64px;
+    background: root.selected ? Theme.selected : (ta.has-hover ? Theme.hover : transparent);
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    // чёткая отметка активного чата
+    if root.selected: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 3px;
+        height: parent.height;
+        background: Theme.primary;
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Avatar {
+                square: root.item.group;
+                initial: root.item.initial;
+                tone: root.item.tone;
+                photo: root.item.photo;
+                has-photo: root.item.has-photo;
+                online: root.item.online;
+                ring: root.selected ? Theme.selected : (ta.has-hover ? Theme.hover : Theme.paper);
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.item.nick;
+                    color: Theme.ink;
+                    font-size: 15px;
+                    font-weight: 600;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: root.item.time;
+                    color: Theme.muted;
+                    font-size: 12px;
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.item.last != "" ? root.item.last : (root.item.username != "" ? "@" + root.item.username : "Нет сообщений");
+                    color: Theme.muted;
+                    font-size: 13px;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                if root.item.unread > 0: Badge {
+                    value: root.item.unread;
+                }
+            }
+        }
+    }
+}
+
+component ListPane inherits Rectangle {
+    in property <bool> narrow: false;
+    property <bool> sf: search-f.has-focus;
+    background: Theme.paper;
+
+    changed sf => {
+        Backend.search-focused = root.sf;
+    }
+
+    function clear-search() {
+        Backend.query = "";
+        Backend.search-changed("");
+    }
+
+    VerticalLayout {
+        // шапка: на десктопе только название (значок живёт на рейке), на телефоне — значок и кнопки
+        Rectangle {
+            height: 56px;
+            if !root.narrow: Text {
+                x: 16px;
+                text: "FNLink";
+                color: Theme.ink;
+                font-size: 20px;
+                font-weight: 800;
+                vertical-alignment: center;
+            }
+            if !root.narrow: IconButton {
+                x: parent.width - self.width - 8px;
+                y: (parent.height - self.height) / 2;
+                kind: 4;
+                clicked => {
+                    Backend.view = 4;
+                    Backend.new-group-start();
+                }
+            }
+            if root.narrow: HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 8px;
+                spacing: 4px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 9px;
+                        background: Theme.logo-bg;
+                        Text {
+                            text: "FN";
+                            color: Theme.logo-fg;
+                            font-size: 14px;
+                            font-weight: 800;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                Text {
+                    text: "FNLink";
+                    color: Theme.ink;
+                    font-size: 20px;
+                    font-weight: 800;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        kind: 4;
+                        clicked => {
+                            Backend.view = 4;
+                            Backend.new-group-start();
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        kind: 0;
+                        badge: Backend.requests.length;
+                        clicked => {
+                            Backend.view = 1;
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        kind: 1;
+                        clicked => {
+                            Backend.view = 2;
+                        }
+                    }
+                }
+            }
+        }
+        // поиск: «ник» или «@username»
+        Rectangle {
+            height: 56px;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                search-f := Field {
+                    placeholder: "Ник или @username";
+                    clearable: true;
+                    text <=> Backend.query;
+                    edited(t) => {
+                        Backend.search-changed(t);
+                    }
+                    cleared => {
+                        root.clear-search();
+                    }
+                }
+            }
+        }
+        if root.narrow: Rectangle {
+            height: 44px;
+            ScrollView {
+                horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-bottom: 8px;
+                    spacing: 8px;
+                    FolderChip {
+                        label: "Все";
+                        active: Backend.folder == 0;
+                        badge: Backend.total-unread;
+                        clicked => {
+                            Backend.select-folder(0);
+                        }
+                    }
+                    for f in Backend.folders: FolderChip {
+                        label: f.name;
+                        active: Backend.folder == f.id;
+                        badge: f.unread;
+                        clicked => {
+                            Backend.select-folder(f.id);
+                        }
+                    }
+                }
+            }
+        }
+        if !Backend.connected: Rectangle {
+            height: 28px;
+            background: Theme.attn;
+            Text {
+                text: "Нет соединения. Переподключаемся…";
+                color: Theme.on-attn;
+                font-size: 13px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle {
+            height: 36px;
+            Text {
+                x: 16px;
+                width: parent.width - toggle.width - 36px;
+                height: parent.height;
+                text: Backend.query != "" ? "Результаты поиска" : (Backend.folder == 0 ? "" : "Папка «" + Backend.folder-name + "»");
+                color: Theme.muted;
+                font-size: 12px;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            toggle := Rectangle {
+                x: parent.width - self.width - 12px;
+                y: 4px;
+                width: toggle-text.preferred-width + 24px;
+                height: 28px;
+                border-radius: 14px;
+                background: Backend.unread-only ? Theme.primary : (toggle-ta.has-hover ? Theme.hover : transparent);
+                border-width: Backend.unread-only ? 0px : 1px;
+                border-color: Theme.line-strong;
+                toggle-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        Backend.unread-only = !Backend.unread-only;
+                        Backend.unread-only-changed(Backend.unread-only);
+                    }
+                }
+                toggle-text := Text {
+                    text: Backend.total-unread > 0 ? "Непрочитанные · \{Backend.total-unread}" : "Непрочитанные";
+                    color: Backend.unread-only ? Theme.on-primary : Theme.ink;
+                    font-size: 12px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.line;
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+            if Backend.list-error != "": EmptyState {
+                width: parent.width;
+                height: parent.height;
+                title: "Не удалось загрузить чаты";
+                hint: Backend.list-error;
+                action: "Повторить";
+                action-clicked => {
+                    Backend.retry();
+                }
+            }
+            if Backend.list-error == "" && Backend.chats-loading && Backend.chats.length == 0: VerticalLayout {
+                alignment: start;
+                SkeletonRow { }
+                SkeletonRow { }
+                SkeletonRow { }
+                SkeletonRow { }
+                SkeletonRow { }
+            }
+            if Backend.list-error == "" && !Backend.chats-loading && Backend.chats.length == 0 && Backend.query != "": EmptyState {
+                width: parent.width;
+                height: parent.height;
+                title: "Никого не нашли";
+                hint: "Без @ ищем по нику, с @ — по юзернейму.";
+            }
+            if Backend.list-error == "" && !Backend.chats-loading && Backend.chats.length == 0 && Backend.query == "" && Backend.unread-only: EmptyState {
+                width: parent.width;
+                height: parent.height;
+                title: "Непрочитанных нет";
+                hint: "Всё прочитано. Выключите фильтр, чтобы увидеть все чаты.";
+            }
+            if Backend.list-error == "" && !Backend.chats-loading && Backend.chats.length == 0 && Backend.query == "" && !Backend.unread-only && Backend.folder != 0: EmptyState {
+                width: parent.width;
+                height: parent.height;
+                title: "В папке никого нет";
+                hint: "Добавьте контакты в настройках папки.";
+                action: "Настроить папки";
+                action-clicked => {
+                    Backend.view = 2;
+                }
+            }
+            if Backend.list-error == "" && !Backend.chats-loading && Backend.chats.length == 0 && Backend.query == "" && !Backend.unread-only && Backend.folder == 0: EmptyState {
+                width: parent.width;
+                height: parent.height;
+                title: "Чатов пока нет";
+                hint: "Найдите человека по @username. Когда он примет заявку, здесь появится чат.";
+                action: "Добавить друга";
+                action-clicked => {
+                    Backend.view = 1;
+                }
+            }
+            if Backend.chats.length > 0: ListView {
+                for chat in Backend.chats: ChatRow {
+                    item: chat;
+                    selected: Backend.peer-id == chat.id;
+                    clicked => {
+                        Backend.view = 0;
+                        Backend.open-chat(chat.id);
+                    }
+                }
+            }
+        }
+        if Backend.remote-username != "": Rectangle {
+            height: 56px;
+            background: Theme.field;
+            Rectangle {
+                height: 1px;
+                background: Theme.line;
+            }
+            TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    Backend.friends-query = Backend.remote-username;
+                    Backend.view = 1;
+                    Backend.find-user(Backend.remote-username);
+                }
+            }
+            Text {
+                x: 16px;
+                width: parent.width - 32px;
+                height: parent.height;
+                text: "Искать @" + Backend.remote-username + " среди всех";
+                color: Theme.ink;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// ─────────── переписка ───────────
+
+component MsgBubble inherits Rectangle {
+    in property <MsgItem> m;
+    in property <length> max-bubble;
+    // правый клик или долгое нажатие: координаты в окне
+    callback context(length, length);
+    // клик в режиме выбора
+    callback toggle();
+    // клик по цитате: перейти к исходному сообщению
+    callback jump(int);
+    // это сообщение — цель перехода: сообщает свою позицию в списке, чтобы список прокрутился к нему
+    callback reveal(length, length);
+    property <int> jump-seq: Backend.jump-seq;
+    changed jump-seq => {
+        if (root.m.id != 0 && Backend.jump-target == root.m.id) {
+            root.reveal(root.y, root.height);
+        }
+    }
+    preferred-width: 0px;
+    min-width: 0px;
+    property <length> sep-h: root.m.day != "" ? 38px : 0px;
+    property <length> gap-top: root.m.tight ? 2px : 6px;
+    property <length> ticks-w: root.m.status > 0 ? 22px : 0px;
+    property <bool> show-sender: root.m.sender != "" && !root.m.mine && !root.m.tight;
+    property <length> sender-h: root.show-sender ? 17px : 0px;
+    property <length> fwd-h: root.m.fwd != "" ? 19px : 0px;
+    property <length> reply-h: root.m.has-reply ? 44px : 0px;
+    // в режиме выбора слева появляется кружок: сдвигаем чужие сообщения вправо
+    property <length> shift: Backend.selecting ? 34px : 0px;
+    property <string> stamp-text: (root.m.edited ? "изм. " : "") + root.m.time;
+    property <length> quote-w: root.m.has-reply ? max(rname.preferred-width, rtext.preferred-width) + 22px : 0px;
+    property <length> head-w: max(root.show-sender ? sender.preferred-width : 0px, max(root.m.fwd != "" ? fwd.preferred-width : 0px, root.quote-w));
+    property <length> bubble-w: min(root.max-bubble - root.shift, max(max(measure.preferred-width, root.head-w), root.m.show-time ? stamp.preferred-width + root.ticks-w : 0px) + 24px);
+    property <length> bubble-h: root.sender-h + root.fwd-h + root.reply-h + body.preferred-height + (root.m.show-time ? 16px : 0px) + 16px;
+    height: root.sep-h + root.gap-top + root.bubble-h + 1px;
+
+    // невидимый «измеритель»: ширина текста в одну строку
+    measure := Text {
+        text: root.m.text;
+        font-size: 15px;
+        visible: false;
+    }
+
+    // разделитель даты
+    if root.m.day != "": Rectangle {
+        y: 0px;
+        width: root.width;
+        height: root.sep-h;
+        Rectangle {
+            width: day-text.preferred-width + 24px;
+            height: 24px;
+            x: (parent.width - self.width) / 2;
+            y: 10px;
+            border-radius: 12px;
+            background: Theme.hover;
+            day-text := Text {
+                text: root.m.day;
+                color: Theme.muted;
+                font-size: 12px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // подсветка выбранного сообщения и кружок выбора
+    if Backend.selecting && root.m.selected: Rectangle {
+        y: root.sep-h;
+        width: root.width;
+        height: root.height - root.sep-h;
+        background: Theme.selected;
+    }
+    if Backend.selecting: Rectangle {
+        x: 10px;
+        y: root.sep-h + root.gap-top + (root.bubble-h - 22px) / 2;
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        border-width: 2px;
+        border-color: root.m.selected ? Theme.primary : Theme.line-strong;
+        background: root.m.selected ? Theme.primary : transparent;
+        if root.m.selected: Path {
+            x: 0px;
+            y: 0px;
+            width: 18px;
+            height: 18px;
+            viewbox-width: 18;
+            viewbox-height: 18;
+            stroke: Theme.on-primary;
+            stroke-width: 2px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            commands: "M 4 9 L 7.5 12.5 L 14 5.5";
+        }
+    }
+
+    // вспышка при переходе к сообщению: появляется сразу и плавно гаснет
+    Rectangle {
+        y: root.sep-h;
+        width: root.width;
+        height: root.height - root.sep-h;
+        background: Theme.primary.with-alpha(0.22);
+        opacity: (root.m.id != 0 && Backend.jump-target == root.m.id) ? 1 : 0;
+        animate opacity {
+            duration: 450ms;
+            easing: ease-out;
+        }
+    }
+
+    bubble := Rectangle {
+        x: root.m.mine ? root.width - self.width - 12px : 12px + root.shift;
+        y: root.sep-h + root.gap-top;
+        width: root.bubble-w;
+        height: root.bubble-h;
+        border-radius: 12px;
+        background: root.m.mine ? Theme.bubble-mine : Theme.bubble-other;
+        border-width: root.m.mine ? 0px : 1px;
+        border-color: Theme.line;
+        sender := Text {
+            x: 12px;
+            y: 7px;
+            width: parent.width - 24px;
+            text: root.m.sender;
+            color: Theme.ink;
+            font-size: 12px;
+            font-weight: 700;
+            overflow: elide;
+            visible: root.show-sender;
+        }
+        // «Переслано от …»
+        fwd := Text {
+            x: 12px;
+            y: 6px + root.sender-h;
+            width: parent.width - 24px;
+            text: "Переслано от " + root.m.fwd;
+            color: Theme.muted;
+            font-size: 12px;
+            font-weight: 600;
+            overflow: elide;
+            visible: root.m.fwd != "";
+        }
+        // цитата сообщения, на которое ответили
+        Rectangle {
+            x: 12px;
+            y: 6px + root.sender-h + root.fwd-h;
+            width: parent.width - 24px;
+            height: 38px;
+            border-radius: 6px;
+            background: Theme.hover;
+            visible: root.m.has-reply;
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: 3px;
+                height: parent.height;
+                background: Theme.primary;
+            }
+            rname := Text {
+                x: 10px;
+                y: 3px;
+                width: parent.width - 16px;
+                text: root.m.reply-deleted ? "Ответ" : root.m.reply-name;
+                color: Theme.ink;
+                font-size: 12px;
+                font-weight: 700;
+                overflow: elide;
+            }
+            rtext := Text {
+                x: 10px;
+                y: 20px;
+                width: parent.width - 16px;
+                text: root.m.reply-deleted ? "Сообщение удалено" : root.m.reply-text;
+                color: root.m.reply-deleted ? Theme.muted : Theme.ink;
+                font-size: 13px;
+                overflow: elide;
+            }
+        }
+        body := Text {
+            x: 12px;
+            y: 8px + root.sender-h + root.fwd-h + root.reply-h;
+            width: parent.width - 24px;
+            text: root.m.text;
+            color: Theme.ink;
+            font-size: 15px;
+            wrap: word-wrap;
+        }
+        stamp := Text {
+            x: parent.width - 12px - root.ticks-w - self.preferred-width;
+            y: parent.height - self.preferred-height - 7px;
+            text: root.stamp-text;
+            color: Theme.muted;
+            font-size: 11px;
+            visible: root.m.show-time;
+        }
+        if root.m.show-time && root.m.status > 0: Ticks {
+            x: parent.width - 12px - self.width + 2px;
+            y: parent.height - self.height - 6px;
+            read: root.m.status == 2;
+        }
+    }
+
+    // долгое нажатие (телефон) открывает меню так же, как правый клик на десктопе
+    press-timer := Timer {
+        interval: 550ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.context(ta.absolute-position.x + ta.mouse-x, ta.absolute-position.y + ta.mouse-y);
+        }
+    }
+    ta := TouchArea {
+        x: Backend.selecting ? 0px : bubble.x;
+        y: Backend.selecting ? root.sep-h : bubble.y;
+        width: Backend.selecting ? root.width : bubble.width;
+        height: Backend.selecting ? root.height - root.sep-h : bubble.height;
+        property <bool> on-quote: root.m.has-reply && !root.m.reply-deleted && self.mouse-x >= 12px && self.mouse-x <= self.width - 12px
+            && self.mouse-y >= 6px + root.sender-h + root.fwd-h && self.mouse-y <= 44px + root.sender-h + root.fwd-h;
+        mouse-cursor: (Backend.selecting || self.on-quote) ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            if (Backend.selecting) {
+                root.toggle();
+            } else if (!Backend.menu-open && self.on-quote) {
+                root.jump(root.m.reply-id);
+            }
+        }
+        pointer-event(e) => {
+            if (Backend.selecting) {
+                return;
+            }
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            } else if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                press-timer.running = true;
+            } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                press-timer.running = false;
+            }
+        }
+    }
+}
+
+// Многострочное поле ввода: растёт до 5 строк. Enter отправляет, Shift+Enter — перенос строки.
+component Composer inherits Rectangle {
+    in property <string> placeholder;
+    in-out property <string> text <=> input.text;
+    callback submit();
+    public function focus-input() {
+        input.focus();
+    }
+    height: clamp(40px, input.preferred-height + 16px, 128px);
+    border-radius: 8px;
+    background: Theme.field;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.ink : Theme.line-strong;
+    fl := Flickable {
+        x: 12px;
+        y: 8px;
+        width: parent.width - 24px;
+        height: parent.height - 16px;
+        content-width: self.width;
+        content-height: input.height;
+        input := TextInput {
+            width: fl.width;
+            height: max(fl.height, self.preferred-height);
+            wrap: word-wrap;
+            single-line: false;
+            color: Theme.ink;
+            font-size: 15px;
+            selection-background-color: Theme.selection;
+            selection-foreground-color: Theme.ink;
+            key-pressed(event) => {
+                if (event.text == Key.Return && !event.modifiers.shift) {
+                    root.submit();
+                    return accept;
+                }
+                return reject;
+            }
+            cursor-position-changed(pos) => {
+                if (pos.y + fl.content-y < 0px) {
+                    fl.content-y = -pos.y;
+                }
+                if (pos.y + 22px + fl.content-y > fl.height) {
+                    fl.content-y = fl.height - pos.y - 22px;
+                }
+            }
+        }
+    }
+    Text {
+        x: 12px;
+        height: 40px;
+        text: root.placeholder;
+        color: Theme.muted;
+        font-size: 15px;
+        vertical-alignment: center;
+        visible: input.text == "";
+    }
+}
+
+// Пункт контекстного меню сообщения
+component CtxItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> danger: false;
+    callback clicked();
+    height: 36px;
+    border-radius: 6px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    Text {
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
+        text: root.text;
+        color: root.danger ? Theme.attn : Theme.ink;
+        font-size: 14px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// Профиль собеседника: ава, ник, статус, юзернейм, «о себе». Используется и в колонке справа от чата, и на весь экран.
+component ProfileCard inherits VerticalLayout {
+    padding: 24px;
+    spacing: 6px;
+    alignment: start;
+    HorizontalLayout {
+        alignment: center;
+        Avatar {
+            size: 112px;
+            initial: Backend.peer-initial;
+            tone: Backend.peer-tone;
+            photo: Backend.peer-photo;
+            has-photo: Backend.peer-has-photo;
+            online: Backend.peer-online;
+            ring: Theme.canvas;
+        }
+    }
+    Rectangle {
+        height: 8px;
+    }
+    Text {
+        text: Backend.peer-nick;
+        color: Theme.ink;
+        font-size: 20px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    Text {
+        text: Backend.peer-status;
+        color: Theme.muted;
+        font-size: 13px;
+        horizontal-alignment: center;
+    }
+    Rectangle {
+        height: 14px;
+    }
+    Rectangle {
+        height: 1px;
+        background: Theme.line;
+    }
+    Rectangle {
+        height: 10px;
+    }
+    if Backend.peer-handle != "": Text {
+        text: "Юзернейм";
+        color: Theme.muted;
+        font-size: 13px;
+        font-weight: 700;
+    }
+    if Backend.peer-handle != "": Text {
+        text: Backend.peer-handle;
+        color: Theme.ink;
+        font-size: 14px;
+        wrap: word-wrap;
+    }
+    if Backend.peer-handle != "": Rectangle {
+        height: 8px;
+    }
+    Text {
+        text: "О себе";
+        color: Theme.muted;
+        font-size: 13px;
+        font-weight: 700;
+    }
+    Text {
+        text: Backend.peer-bio != "" ? Backend.peer-bio : "Пока ничего не написано.";
+        color: Backend.peer-bio != "" ? Theme.ink : Theme.muted;
+        font-size: 14px;
+        wrap: word-wrap;
+    }
+}
+
+component ChatPane inherits Rectangle {
+    in property <bool> wide;
+    in property <int> tick: Backend.messages-version;
+    in property <int> peer: Backend.peer-id;
+    // справа от личного чата можно открыть плашку с профилем (как в Discord)
+    property <bool> profile-col: root.wide && Backend.profile-open && !Backend.chat-is-group && Backend.peer-id > 0;
+    property <length> main-w: root.width - (root.profile-col ? 300px : 0px);
+    property <length> menu-x;
+    property <length> menu-y;
+    property <MsgItem> menu-msg;
+    property <bool> can-reply: Backend.chat-readonly == "";
+    property <length> menu-h: (3 + (root.can-reply ? 1 : 0) + (root.menu-msg.can-edit ? 1 : 0) + (root.menu-msg.can-delete ? 1 : 0)) * 36px + 12px + (root.menu-msg.read-text != "" ? 34px : 0px);
+    background: Theme.canvas;
+
+    changed tick => {
+        sv.content-y = min(0px, sv.visible-height - sv.content-height);
+    }
+    changed peer => {
+        if (root.wide && root.peer != 0) {
+            composer.focus-input();
+        }
+    }
+
+    function send() {
+        if (Backend.draft != "" && Backend.chat-readonly == "") {
+            Backend.send-message(Backend.draft);
+            Backend.draft = "";
+        }
+    }
+
+    // копирование через скрытое поле: так работает буфер обмена на любой платформе
+    function copy-text(t: string) {
+        clipper.text = t;
+        clipper.select-all();
+        clipper.copy();
+    }
+
+    // показывает сообщение по центру списка и запускает таймер, по которому подсветка гаснет
+    function reveal(y: length, h: length) {
+        sv.content-y = min(0px, max(sv.visible-height - sv.content-height, -(y + h / 2 - sv.visible-height / 2)));
+        jump-timer.running = false;
+        jump-timer.running = true;
+    }
+
+    jump-timer := Timer {
+        interval: 1300ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            Backend.jump-target = 0;
+        }
+    }
+
+    function open-menu(m: MsgItem, x: length, y: length) {
+        root.menu-msg = m;
+        root.menu-x = x - root.absolute-position.x;
+        root.menu-y = y - root.absolute-position.y;
+        Backend.menu-open = true;
+    }
+
+    clipper := TextInput {
+        x: -200px;
+        width: 10px;
+        height: 10px;
+        visible: false;
+    }
+
+    HorizontalLayout {
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            // шапка собеседника: ава, ник, голубая точка «в сети»
+            Rectangle {
+                height: 56px;
+                background: Theme.canvas;
+                HorizontalLayout {
+                    padding-left: root.wide ? 16px : 8px;
+                    padding-right: 16px;
+                    spacing: 12px;
+                    if !root.wide: VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            kind: 2;
+                            clicked => {
+                                Backend.close-chat();
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Avatar {
+                            square: Backend.chat-is-group;
+                            initial: Backend.peer-initial;
+                            tone: Backend.peer-tone;
+                            photo: Backend.peer-photo;
+                            has-photo: Backend.peer-has-photo && !Backend.chat-is-group;
+                            size: 40px;
+                            online: Backend.peer-online;
+                            ring: Theme.canvas;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: Backend.peer-nick;
+                            color: Theme.ink;
+                            font-size: 16px;
+                            font-weight: 700;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: Backend.peer-status;
+                            color: Theme.muted;
+                            font-size: 12px;
+                            overflow: elide;
+                        }
+                    }
+                    if Backend.chat-is-group: VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            kind: 0;
+                            clicked => {
+                                Backend.view = 3;
+                                Backend.open-group-info();
+                            }
+                        }
+                    }
+                    if !Backend.chat-is-group: VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            kind: 5;
+                            active: root.wide && Backend.profile-open;
+                            clicked => {
+                                if (root.wide) {
+                                    Backend.profile-open = !Backend.profile-open;
+                                } else {
+                                    Backend.view = 5;
+                                }
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Theme.line;
+                }
+                // режим выбора: шапка заменяется панелью действий
+                if Backend.selecting: Rectangle {
+                    background: Theme.canvas;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 12px;
+                        spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            IconButton {
+                                kind: 3;
+                                clicked => {
+                                    Backend.cancel-select();
+                                }
+                            }
+                        }
+                        Text {
+                            text: "Выбрано \{Backend.selected-count}";
+                            color: Theme.ink;
+                            font-size: 16px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            PButton {
+                                width: 104px;
+                                height: 36px;
+                                kind: 1;
+                                text: "Переслать";
+                                enabled: Backend.selected-count > 0;
+                                clicked => {
+                                    Backend.forward-selected();
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            PButton {
+                                width: 88px;
+                                height: 36px;
+                                kind: 2;
+                                text: "Удалить";
+                                enabled: Backend.selected-count > 0 && Backend.selection-can-delete;
+                                clicked => {
+                                    Backend.delete-selected();
+                                }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        y: parent.height - 1px;
+                        height: 1px;
+                        background: Theme.line;
+                    }
+                }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                sv := ScrollView {
+                    width: parent.width;
+                    height: parent.height;
+                    HorizontalLayout {
+                        width: sv.visible-width;
+                        alignment: center;
+                        // колонка переписки не шире 760 px: на большом мониторе строки не «расползаются»
+                        VerticalLayout {
+                            width: min(760px, sv.visible-width);
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            alignment: start;
+                            for msg in Backend.messages: MsgBubble {
+                                m: msg;
+                                max-bubble: min(760px, sv.visible-width) * 0.8;
+                                context(x, y) => {
+                                    root.open-menu(msg, x, y);
+                                }
+                                toggle => {
+                                    Backend.toggle-select(msg.id);
+                                }
+                                jump(id) => {
+                                    Backend.jump-request(id);
+                                }
+                                reveal(y, h) => {
+                                    root.reveal(y, h);
+                                }
+                            }
+                        }
+                    }
+                }
+                if Backend.messages-loading: Rectangle {
+                    background: Theme.canvas;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 10px;
+                        alignment: end;
+                        opacity: 0.55 + 0.25 * sin(animation-tick() / 1.2s * 360deg);
+                        HorizontalLayout {
+                            Rectangle {
+                                width: 200px;
+                                height: 40px;
+                                border-radius: 12px;
+                                background: Theme.line;
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: end;
+                            Rectangle {
+                                width: 150px;
+                                height: 40px;
+                                border-radius: 12px;
+                                background: Theme.line;
+                            }
+                        }
+                        HorizontalLayout {
+                            Rectangle {
+                                width: 240px;
+                                height: 58px;
+                                border-radius: 12px;
+                                background: Theme.line;
+                            }
+                        }
+                    }
+                }
+                if !Backend.messages-loading && Backend.messages.length == 0: Text {
+                    text: "Сообщений пока нет. Напишите первым.";
+                    color: Theme.muted;
+                    font-size: 14px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            if Backend.chat-error != "": Rectangle {
+                height: 32px;
+                Text {
+                    x: 16px;
+                    width: parent.width - 32px;
+                    height: parent.height;
+                    text: Backend.chat-error;
+                    color: Theme.attn;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            // над полем ввода: «Ответ …» или «Редактирование»
+            if Backend.reply-active || Backend.edit-active: Rectangle {
+                height: 48px;
+                background: Theme.canvas;
+                Rectangle {
+                    y: 0px;
+                    height: 1px;
+                    background: Theme.line;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    HorizontalLayout {
+                        width: min(760px, root.main-w - 24px);
+                        spacing: 10px;
+                        VerticalLayout {
+                            width: 3px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            Rectangle {
+                                border-radius: 1.5px;
+                                background: Theme.primary;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: Backend.edit-active ? "Редактирование" : "Ответ: " + Backend.reply-name;
+                                color: Theme.ink;
+                                font-size: 13px;
+                                font-weight: 700;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: Backend.reply-text;
+                                color: Theme.muted;
+                                font-size: 13px;
+                                overflow: elide;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            IconButton {
+                                kind: 3;
+                                clicked => {
+                                    if (Backend.edit-active) {
+                                        Backend.cancel-edit();
+                                    } else {
+                                        Backend.cancel-reply();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                height: composer.height + 24px;
+                background: Theme.canvas;
+                Rectangle {
+                    y: 0px;
+                    height: 1px;
+                    background: Theme.line;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    VerticalLayout {
+                        width: min(760px, root.main-w - 24px);
+                        alignment: center;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            composer := Composer {
+                                placeholder: "Сообщение";
+                                text <=> Backend.draft;
+                                submit => {
+                                    root.send();
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: end;
+                                Rectangle {
+                                    width: 40px;
+                                    height: 40px;
+                                    border-radius: 20px;
+                                    opacity: Backend.draft != "" ? 1.0 : 0.4;
+                                    background: send-ta.pressed ? Theme.primary-pressed : Theme.primary;
+                                    send-ta := TouchArea {
+                                        enabled: Backend.draft != "";
+                                        mouse-cursor: MouseCursor.pointer;
+                                        clicked => {
+                                            root.send();
+                                        }
+                                    }
+                                    IconSend {
+                                        x: 9px;
+                                        y: 9px;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if Backend.chat-readonly != "": Rectangle {
+                    background: Theme.canvas;
+                    TouchArea { }
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.line;
+                    }
+                    Text {
+                        x: 16px;
+                        width: parent.width - 32px;
+                        text: Backend.chat-readonly;
+                        color: Theme.muted;
+                        font-size: 14px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+        if root.profile-col: Rectangle {
+            width: 300px;
+            background: Theme.canvas;
+            ScrollView {
+                x: 1px;
+                width: parent.width - 1px;
+                height: parent.height;
+                ProfileCard {
+                    width: 299px;
+                }
+            }
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: 1px;
+                height: parent.height;
+                background: Theme.line;
+            }
+        }
+    }
+
+    // контекстное меню сообщения (правая кнопка мыши или долгое нажатие)
+    if Backend.menu-open: Rectangle {
+        TouchArea {
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) {
+                    Backend.menu-open = false;
+                }
+            }
+        }
+        Rectangle {
+            x: max(8px, min(root.menu-x, root.width - self.width - 8px));
+            y: (root.menu-y + self.height > root.height - 8px) ? max(8px, root.menu-y - self.height) : root.menu-y;
+            width: 224px;
+            height: root.menu-h;
+            background: Theme.field;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Theme.line-strong;
+            drop-shadow-blur: 18px;
+            drop-shadow-color: #00000040;
+            drop-shadow-offset-y: 4px;
+            TouchArea { }
+            VerticalLayout {
+                padding: 6px;
+                alignment: start;
+                if root.menu-msg.read-text != "": Rectangle {
+                    height: 34px;
+                    Text {
+                        x: 12px;
+                        width: parent.width - 24px;
+                        height: parent.height;
+                        text: root.menu-msg.read-text;
+                        color: Theme.muted;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                if root.can-reply: CtxItem {
+                    text: "Ответить";
+                    clicked => {
+                        Backend.menu-open = false;
+                        Backend.msg-action(root.menu-msg.id, "reply");
+                        composer.focus-input();
+                    }
+                }
+                CtxItem {
+                    text: "Копировать текст";
+                    clicked => {
+                        Backend.menu-open = false;
+                        root.copy-text(root.menu-msg.text);
+                    }
+                }
+                if root.menu-msg.can-edit: CtxItem {
+                    text: "Изменить";
+                    clicked => {
+                        Backend.menu-open = false;
+                        Backend.msg-action(root.menu-msg.id, "edit");
+                        composer.focus-input();
+                    }
+                }
+                CtxItem {
+                    text: "Переслать";
+                    clicked => {
+                        Backend.menu-open = false;
+                        Backend.msg-action(root.menu-msg.id, "forward");
+                    }
+                }
+                CtxItem {
+                    text: "Выбрать";
+                    clicked => {
+                        Backend.menu-open = false;
+                        Backend.msg-action(root.menu-msg.id, "select");
+                    }
+                }
+                if root.menu-msg.can-delete: CtxItem {
+                    text: "Удалить";
+                    danger: true;
+                    clicked => {
+                        Backend.menu-open = false;
+                        Backend.msg-action(root.menu-msg.id, "delete");
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Профиль собеседника на весь экран (телефон)
+component ProfilePane inherits Rectangle {
+    in property <bool> wide;
+    background: Theme.canvas;
+    VerticalLayout {
+        Rectangle {
+            height: 56px;
+            background: Theme.canvas;
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        kind: 2;
+                        clicked => {
+                            Backend.view = 0;
+                        }
+                    }
+                }
+                Text {
+                    text: "Профиль";
+                    color: Theme.ink;
+                    font-size: 18px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.line;
+            }
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            HorizontalLayout {
+                alignment: center;
+                ProfileCard {
+                    width: min(520px, root.width);
+                }
+            }
+        }
+    }
+}
+
+// ─────────── друзья ───────────
+
+component PaneHeader inherits Rectangle {
+    in property <string> title;
+    in property <bool> wide;
+    height: 56px;
+    background: Theme.canvas;
+    HorizontalLayout {
+        padding-left: root.wide ? 16px : 8px;
+        padding-right: 8px;
+        spacing: 8px;
+        if !root.wide: VerticalLayout {
+            alignment: center;
+            IconButton {
+                kind: 2;
+                clicked => {
+                    Backend.view = 0;
+                }
+            }
+        }
+        Text {
+            text: root.title;
+            color: Theme.ink;
+            font-size: 18px;
+            font-weight: 700;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        if root.wide: VerticalLayout {
+            alignment: center;
+            IconButton {
+                kind: 3;
+                clicked => {
+                    Backend.view = 0;
+                }
+            }
+        }
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.line;
+    }
+}
+
+component Card inherits Rectangle {
+    background: Theme.field;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.line;
+}
+
+component FriendsPane inherits Rectangle {
+    in property <bool> wide;
+    background: Theme.canvas;
+    VerticalLayout {
+        PaneHeader {
+            title: "Друзья";
+            wide: root.wide;
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            HorizontalLayout {
+                alignment: center;
+                padding: 16px;
+                VerticalLayout {
+                    width: min(520px, root.width - 32px);
+                    spacing: 12px;
+                    alignment: start;
+                    Text {
+                        text: "Добавить по юзернейму";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        font-weight: 700;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Field {
+                            placeholder: "@username";
+                            text <=> Backend.friends-query;
+                            accepted => {
+                                Backend.find-user(Backend.friends-query);
+                            }
+                        }
+                        PButton {
+                            width: 90px;
+                            text: "Найти";
+                            clicked => {
+                                Backend.find-user(Backend.friends-query);
+                            }
+                        }
+                    }
+                    if Backend.friends-info != "": Text {
+                        text: Backend.friends-info;
+                        color: Theme.muted;
+                        font-size: 14px;
+                        wrap: word-wrap;
+                    }
+                    if Backend.search-found: Card {
+                        height: 124px;
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 10px;
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Avatar {
+                                    photo: Backend.search-user.photo;
+                                    has-photo: Backend.search-user.has-photo;
+                                    initial: Backend.search-user.initial;
+                                    tone: Backend.search-user.tone;
+                                    ring: Theme.field;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Text {
+                                        text: Backend.search-user.nick;
+                                        color: Theme.ink;
+                                        font-size: 15px;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: "@" + Backend.search-user.username;
+                                        color: Theme.muted;
+                                        font-size: 13px;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+                            PButton {
+                                text: "Отправить заявку";
+                                clicked => {
+                                    Backend.add-friend(Backend.search-user.username);
+                                }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 4px;
+                    }
+                    Text {
+                        text: Backend.requests.length > 0 ? "Входящие заявки (\{Backend.requests.length})" : "Входящие заявки";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        font-weight: 700;
+                    }
+                    if Backend.requests.length == 0: Text {
+                        text: "Новых заявок нет.";
+                        color: Theme.muted;
+                        font-size: 14px;
+                    }
+                    for req in Backend.requests: Card {
+                        height: 124px;
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 10px;
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Avatar {
+                                    photo: req.photo;
+                                    has-photo: req.has-photo;
+                                    initial: req.initial;
+                                    tone: req.tone;
+                                    ring: Theme.field;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Text {
+                                        text: req.nick;
+                                        color: Theme.ink;
+                                        font-size: 15px;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: "@" + req.username;
+                                        color: Theme.muted;
+                                        font-size: 13px;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                PButton {
+                                    text: "Принять";
+                                    clicked => {
+                                        Backend.accept-request(req.request-id);
+                                    }
+                                }
+                                PButton {
+                                    kind: 1;
+                                    text: "Отклонить";
+                                    clicked => {
+                                        Backend.decline-request(req.request-id);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ─────────── настройки ───────────
+
+component PickRow inherits Rectangle {
+    in property <PickItem> item;
+    callback toggled();
+    height: 48px;
+    TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.toggled();
+        }
+    }
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Avatar {
+                initial: root.item.initial;
+                tone: root.item.tone;
+                size: 32px;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.item.nick;
+                color: Theme.ink;
+                font-size: 14px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.username;
+                color: Theme.muted;
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 6px;
+                background: root.item.selected ? Theme.primary : Theme.field;
+                border-width: 1px;
+                border-color: root.item.selected ? Theme.primary : Theme.line-strong;
+                if root.item.selected: IconCheck {
+                    x: 3px;
+                    y: 3px;
+                }
+            }
+        }
+    }
+}
+
+component SectionTitle inherits Text {
+    color: Theme.muted;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+component ThemeRow inherits Rectangle {
+    in property <ThemeItem> item;
+    in property <bool> selected;
+    callback clicked();
+    height: 60px;
+    border-radius: 10px;
+    background: root.selected ? Theme.selected : (ta.has-hover ? Theme.hover : transparent);
+    border-width: root.selected ? 2px : 1px;
+    border-color: root.selected ? Theme.primary : Theme.line;
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            // мини-превью: рейка, фон, свой пузырь, основная кнопка
+            Rectangle {
+                width: 64px;
+                height: 40px;
+                border-radius: 6px;
+                background: root.item.bg;
+                border-width: 1px;
+                border-color: Theme.line-strong;
+                clip: true;
+                Rectangle {
+                    x: 0px;
+                    width: 14px;
+                    height: parent.height;
+                    background: root.item.rail;
+                }
+                Rectangle {
+                    x: 20px;
+                    y: 9px;
+                    width: 30px;
+                    height: 9px;
+                    border-radius: 4px;
+                    background: root.item.bubble;
+                }
+                Rectangle {
+                    x: 34px;
+                    y: 23px;
+                    width: 22px;
+                    height: 9px;
+                    border-radius: 4px;
+                    background: root.item.primary;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.item.name;
+                color: Theme.ink;
+                font-size: 14px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.desc;
+                color: Theme.muted;
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+        if root.selected: VerticalLayout {
+            alignment: center;
+            IconCheck {
+                tint: Theme.ink;
+            }
+        }
+    }
+}
+
+component PermRow inherits Rectangle {
+    in property <PermItem> item;
+    callback toggled();
+    height: 44px;
+    opacity: root.item.enabled ? 1.0 : 0.45;
+    TouchArea {
+        enabled: root.item.enabled;
+        mouse-cursor: root.item.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            root.toggled();
+        }
+    }
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 6px;
+                background: root.item.on ? Theme.primary : Theme.field;
+                border-width: 1px;
+                border-color: root.item.on ? Theme.primary : Theme.line-strong;
+                if root.item.on: IconCheck {
+                    x: 3px;
+                    y: 3px;
+                }
+            }
+        }
+        Text {
+            text: root.item.label;
+            color: Theme.ink;
+            font-size: 14px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+}
+
+// Участник в списке. По нажатию раскрываются действия, доступные именно вам.
+component MemberRow inherits Rectangle {
+    in property <MemberItem> m;
+    property <string> pending: "";
+    property <bool> open: Backend.member-open == root.m.user-id;
+    property <bool> has-actions: root.m.can-mute || root.m.can-unmute || root.m.can-kick || root.m.can-ban || root.m.can-promote || root.m.can-demote || root.m.can-perms || root.m.can-transfer;
+    height: col.preferred-height;
+    border-radius: 10px;
+    background: root.open ? Theme.selected : (head-ta.has-hover && root.has-actions ? Theme.hover : transparent);
+    col := VerticalLayout {
+        Rectangle {
+            height: 56px;
+            head-ta := TouchArea {
+                mouse-cursor: root.has-actions ? MouseCursor.pointer : MouseCursor.default;
+                clicked => {
+                    if (root.has-actions) {
+                        root.pending = "";
+                        Backend.member-open = root.open ? 0 : root.m.user-id;
+                    }
+                }
+            }
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 12px;
+                VerticalLayout {
+                    alignment: center;
+                    Avatar {
+                        photo: root.m.photo;
+                        has-photo: root.m.has-photo;
+                        initial: root.m.initial;
+                        tone: root.m.tone;
+                        size: 36px;
+                        online: root.m.online;
+                        ring: root.open ? Theme.selected : Theme.canvas;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: root.m.nick + (root.m.is-me ? " (вы)" : "");
+                            color: Theme.ink;
+                            font-size: 14px;
+                            font-weight: 600;
+                            overflow: elide;
+                            horizontal-stretch: 0;
+                        }
+                        if root.m.role-text != "": Text {
+                            text: root.m.role-text;
+                            color: Theme.muted;
+                            font-size: 11px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            horizontal-stretch: 0;
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    Text {
+                        text: root.m.status;
+                        color: Theme.muted;
+                        font-size: 12px;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+        if root.open && root.has-actions: VerticalLayout {
+            padding: 8px;
+            padding-top: 0px;
+            spacing: 8px;
+            if root.pending == "": VerticalLayout {
+                spacing: 8px;
+                if root.m.can-mute: VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: "Заглушить";
+                        color: Theme.muted;
+                        font-size: 12px;
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        PButton {
+                            height: 34px;
+                            kind: 1;
+                            text: "1 час";
+                            clicked => {
+                                Backend.member-action(root.m.user-id, "mute", 3600);
+                            }
+                        }
+                        PButton {
+                            height: 34px;
+                            kind: 1;
+                            text: "1 день";
+                            clicked => {
+                                Backend.member-action(root.m.user-id, "mute", 86400);
+                            }
+                        }
+                        PButton {
+                            height: 34px;
+                            kind: 1;
+                            text: "7 дней";
+                            clicked => {
+                                Backend.member-action(root.m.user-id, "mute", 604800);
+                            }
+                        }
+                        PButton {
+                            height: 34px;
+                            kind: 1;
+                            text: "Навсегда";
+                            clicked => {
+                                Backend.member-action(root.m.user-id, "mute", -1);
+                            }
+                        }
+                    }
+                }
+                if root.m.can-unmute: PButton {
+                    height: 34px;
+                    kind: 1;
+                    text: "Снять заглушение";
+                    clicked => {
+                        Backend.member-action(root.m.user-id, "unmute", 0);
+                    }
+                }
+                if root.m.can-promote: PButton {
+                    height: 34px;
+                    text: "Назначить админом…";
+                    clicked => {
+                        Backend.member-action(root.m.user-id, "promote", 0);
+                    }
+                }
+                if root.m.can-perms: PButton {
+                    height: 34px;
+                    kind: 1;
+                    text: "Права админа…";
+                    clicked => {
+                        Backend.member-action(root.m.user-id, "perms", 0);
+                    }
+                }
+                if root.m.can-demote: PButton {
+                    height: 34px;
+                    kind: 1;
+                    text: "Снять с админов";
+                    clicked => {
+                        Backend.member-action(root.m.user-id, "demote", 0);
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    if root.m.can-kick: PButton {
+                        height: 34px;
+                        kind: 2;
+                        text: "Удалить";
+                        clicked => {
+                            root.pending = "kick";
+                        }
+                    }
+                    if root.m.can-ban: PButton {
+                        height: 34px;
+                        kind: 2;
+                        text: "Заблокировать";
+                        clicked => {
+                            root.pending = "ban";
+                        }
+                    }
+                    if root.m.can-transfer: PButton {
+                        height: 34px;
+                        kind: 2;
+                        text: "Передать чат";
+                        clicked => {
+                            root.pending = "transfer";
+                        }
+                    }
+                }
+            }
+            if root.pending != "": VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.pending == "kick" ? "Удалить участника из чата?" : (root.pending == "ban" ? "Заблокировать? Он не сможет вернуться, пока его не разблокируют." : "Передать чат? Вы станете админом, а владельцем станет этот участник.");
+                    color: Theme.ink;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    PButton {
+                        height: 34px;
+                        kind: 2;
+                        text: "Да";
+                        clicked => {
+                            Backend.member-action(root.m.user-id, root.pending, 0);
+                            root.pending = "";
+                        }
+                    }
+                    PButton {
+                        height: 34px;
+                        kind: 1;
+                        text: "Отмена";
+                        clicked => {
+                            root.pending = "";
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Панель группы: участники, роли, права, добавление, блокировки, выход
+component GroupPane inherits Rectangle {
+    in property <bool> wide;
+    property <string> confirm: "";
+    background: Theme.canvas;
+    VerticalLayout {
+        PaneHeader {
+            title: "Чат";
+            wide: root.wide;
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            HorizontalLayout {
+                alignment: center;
+                padding: 16px;
+                VerticalLayout {
+                    width: min(560px, root.width - 32px);
+                    spacing: 10px;
+                    alignment: start;
+                    HorizontalLayout {
+                        spacing: 14px;
+                        Avatar {
+                            square: true;
+                            initial: Backend.peer-initial;
+                            tone: Backend.peer-tone;
+                            size: 56px;
+                            ring: Theme.canvas;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Text {
+                                text: Backend.group-name;
+                                color: Theme.ink;
+                                font-size: 17px;
+                                font-weight: 700;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: Backend.group-count-text;
+                                color: Theme.muted;
+                                font-size: 13px;
+                            }
+                        }
+                    }
+                    if Backend.group-can-rename: HorizontalLayout {
+                        spacing: 8px;
+                        name-f := Field {
+                            text: Backend.group-name;
+                            placeholder: "Название чата";
+                            accepted => {
+                                Backend.group-rename(name-f.text);
+                            }
+                        }
+                        PButton {
+                            width: 110px;
+                            kind: 1;
+                            text: "Сохранить";
+                            clicked => {
+                                Backend.group-rename(name-f.text);
+                            }
+                        }
+                    }
+                    if Backend.group-error != "": Text {
+                        text: Backend.group-error;
+                        color: Theme.attn;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    SectionTitle {
+                        text: "Участники";
+                    }
+                    for m in Backend.group-members: MemberRow {
+                        m: m;
+                    }
+                    if Backend.perm-open: Card {
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 6px;
+                            Text {
+                                text: (Backend.perm-is-new ? "Назначить админом: " : "Права админа: ") + Backend.perm-nick;
+                                color: Theme.ink;
+                                font-size: 15px;
+                                font-weight: 700;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: "Отметьте, что админу разрешено.";
+                                color: Theme.muted;
+                                font-size: 13px;
+                            }
+                            for p[i] in Backend.perm-items: PermRow {
+                                item: p;
+                                toggled => {
+                                    Backend.toggle-perm(i);
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                PButton {
+                                    text: Backend.perm-is-new ? "Назначить" : "Сохранить";
+                                    clicked => {
+                                        Backend.save-perms();
+                                    }
+                                }
+                                PButton {
+                                    kind: 1;
+                                    text: "Отмена";
+                                    clicked => {
+                                        Backend.cancel-perms();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if Backend.group-can-add && !Backend.group-add-open: PButton {
+                        kind: 1;
+                        text: "Добавить участников";
+                        clicked => {
+                            Backend.group-add-start();
+                        }
+                    }
+                    if Backend.group-add-open: Card {
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 8px;
+                            Text {
+                                text: "Добавить в чат";
+                                color: Theme.ink;
+                                font-size: 15px;
+                                font-weight: 700;
+                            }
+                            if Backend.group-add-picks.length == 0: Text {
+                                text: "Некого добавить: в чат можно добавлять только друзей, которых в нём ещё нет.";
+                                color: Theme.muted;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+                            for p[i] in Backend.group-add-picks: PickRow {
+                                item: p;
+                                toggled => {
+                                    Backend.group-add-toggle(i);
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                PButton {
+                                    text: "Добавить";
+                                    clicked => {
+                                        Backend.group-add-confirm();
+                                    }
+                                }
+                                PButton {
+                                    kind: 1;
+                                    text: "Отмена";
+                                    clicked => {
+                                        Backend.group-add-cancel();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if Backend.group-banned.length > 0: SectionTitle {
+                        text: "Заблокированные";
+                    }
+                    for b in Backend.group-banned: Card {
+                        height: 56px;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 12px;
+                            VerticalLayout {
+                                alignment: center;
+                                Avatar {
+                                    photo: b.photo;
+                                    has-photo: b.has-photo;
+                                    initial: b.initial;
+                                    tone: b.tone;
+                                    size: 32px;
+                                    ring: Theme.field;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                Text {
+                                    text: b.nick;
+                                    color: Theme.ink;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                PButton {
+                                    width: 140px;
+                                    height: 34px;
+                                    kind: 1;
+                                    text: "Разблокировать";
+                                    clicked => {
+                                        Backend.member-action(b.id, "unban", 0);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 8px;
+                    }
+                    if root.confirm == "": VerticalLayout {
+                        spacing: 8px;
+                        if Backend.group-is-owner: Text {
+                            text: "Владелец не может выйти. Передайте чат участнику (откройте его в списке) или удалите чат.";
+                            color: Theme.muted;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                        if !Backend.group-is-owner: PButton {
+                            kind: 2;
+                            text: "Покинуть чат";
+                            clicked => {
+                                root.confirm = "leave";
+                            }
+                        }
+                        if Backend.group-is-owner: PButton {
+                            kind: 2;
+                            text: "Удалить чат";
+                            clicked => {
+                                root.confirm = "delete";
+                            }
+                        }
+                    }
+                    if root.confirm != "": VerticalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: root.confirm == "leave" ? "Покинуть чат?" : "Удалить чат для всех? Переписка будет потеряна.";
+                            color: Theme.ink;
+                            font-size: 14px;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            PButton {
+                                kind: 2;
+                                text: "Да";
+                                clicked => {
+                                    if (root.confirm == "leave") {
+                                        Backend.leave-group();
+                                    } else {
+                                        Backend.delete-group();
+                                    }
+                                    root.confirm = "";
+                                }
+                            }
+                            PButton {
+                                kind: 1;
+                                text: "Отмена";
+                                clicked => {
+                                    root.confirm = "";
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component NewGroupPane inherits Rectangle {
+    in property <bool> wide;
+    background: Theme.canvas;
+    VerticalLayout {
+        PaneHeader {
+            title: "Новый чат";
+            wide: root.wide;
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            HorizontalLayout {
+                alignment: center;
+                padding: 16px;
+                VerticalLayout {
+                    width: min(560px, root.width - 32px);
+                    spacing: 10px;
+                    alignment: start;
+                    SectionTitle {
+                        text: "Название";
+                    }
+                    Field {
+                        placeholder: "Например, 11Б";
+                        text <=> Backend.new-group-name;
+                        accepted => {
+                            Backend.create-group(Backend.new-group-name);
+                        }
+                    }
+                    SectionTitle {
+                        text: "Участники";
+                    }
+                    if Backend.new-group-picks.length == 0: Text {
+                        text: "В чат можно добавлять только друзей. Пока друзей нет, чат можно создать пустым и добавить людей позже.";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    for p[i] in Backend.new-group-picks: PickRow {
+                        item: p;
+                        toggled => {
+                            Backend.new-group-toggle(i);
+                        }
+                    }
+                    if Backend.new-group-error != "": Text {
+                        text: Backend.new-group-error;
+                        color: Theme.attn;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    PButton {
+                        text: "Создать чат";
+                        clicked => {
+                            Backend.create-group(Backend.new-group-name);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component SettingsPane inherits Rectangle {
+    in property <bool> wide;
+    background: Theme.canvas;
+    VerticalLayout {
+        PaneHeader {
+            title: "Настройки";
+            wide: root.wide;
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            HorizontalLayout {
+                alignment: center;
+                padding: 16px;
+                VerticalLayout {
+                    width: min(520px, root.width - 32px);
+                    spacing: 10px;
+                    alignment: start;
+                    SectionTitle {
+                        text: "Профиль";
+                    }
+                    HorizontalLayout {
+                        spacing: 14px;
+                        Avatar {
+                            initial: Backend.me-initial;
+                            tone: Backend.me-tone;
+                            photo: Backend.me-photo;
+                            has-photo: Backend.me-has-photo;
+                            size: 72px;
+                            ring: Theme.canvas;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Text {
+                                text: Backend.me-nick;
+                                color: Theme.ink;
+                                font-size: 17px;
+                                font-weight: 700;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: "@" + Backend.me-username;
+                                color: Theme.muted;
+                                font-size: 14px;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        PButton {
+                            kind: 1;
+                            text: Backend.me-has-photo ? "Сменить фото" : "Загрузить фото";
+                            enabled: !Backend.avatar-busy;
+                            clicked => {
+                                Backend.pick-avatar();
+                            }
+                        }
+                        if Backend.me-has-photo: PButton {
+                            kind: 2;
+                            text: "Убрать фото";
+                            enabled: !Backend.avatar-busy;
+                            clicked => {
+                                Backend.remove-avatar();
+                            }
+                        }
+                    }
+                    Text {
+                        text: "Ник";
+                        color: Theme.muted;
+                        font-size: 13px;
+                    }
+                    nick-f := Field {
+                        text: Backend.me-nick;
+                        placeholder: "Ник";
+                        accepted => {
+                            Backend.save-nick(nick-f.text);
+                        }
+                    }
+                    PButton {
+                        kind: 1;
+                        text: "Сохранить ник";
+                        clicked => {
+                            Backend.save-nick(nick-f.text);
+                        }
+                    }
+                    Text {
+                        text: Backend.me-username-temp ? "Сейчас у вас временный юзернейм. Задайте свой, по нему вас найдут." : "Юзернейм. По нему вас находят другие.";
+                        color: Backend.me-username-temp ? Theme.attn : Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    user-f := Field {
+                        text: Backend.me-username;
+                        placeholder: "username";
+                        accepted => {
+                            Backend.save-username(user-f.text);
+                        }
+                    }
+                    PButton {
+                        kind: 1;
+                        text: "Сохранить юзернейм";
+                        clicked => {
+                            Backend.save-username(user-f.text);
+                        }
+                    }
+                    Text {
+                        text: "О себе. Это видят ваши собеседники.";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    bio-f := Field {
+                        text: Backend.me-bio;
+                        placeholder: "Пара слов о себе";
+                        accepted => {
+                            Backend.save-bio(bio-f.text);
+                        }
+                    }
+                    PButton {
+                        kind: 1;
+                        text: "Сохранить «О себе»";
+                        clicked => {
+                            Backend.save-bio(bio-f.text);
+                        }
+                    }
+                    if Backend.settings-info != "": Text {
+                        text: Backend.settings-info;
+                        color: Theme.ink;
+                        font-size: 14px;
+                        wrap: word-wrap;
+                    }
+                    Rectangle {
+                        height: 12px;
+                    }
+                    SectionTitle {
+                        text: "Оформление";
+                    }
+                    VerticalLayout {
+                        spacing: 8px;
+                        for t in Backend.themes: ThemeRow {
+                            item: t;
+                            selected: Backend.theme-id == t.id;
+                            clicked => {
+                                Backend.theme-id = t.id;
+                                Backend.theme-changed(t.id);
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 12px;
+                    }
+                    SectionTitle {
+                        text: "Папки";
+                    }
+                    Text {
+                        text: "Папка показывает в списке только выбранные контакты.";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    if !Backend.editor-open && Backend.folders.length == 0: Text {
+                        text: "Папок пока нет.";
+                        color: Theme.ink;
+                        font-size: 14px;
+                    }
+                    if !Backend.editor-open: VerticalLayout {
+                        spacing: 8px;
+                        for f in Backend.folders: Card {
+                            height: 64px;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 8px;
+                                spacing: 8px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    Text {
+                                        text: f.name;
+                                        color: Theme.ink;
+                                        font-size: 15px;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: f.count-text;
+                                        color: Theme.muted;
+                                        font-size: 12px;
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    PButton {
+                                        width: 96px;
+                                        height: 34px;
+                                        kind: 1;
+                                        text: "Изменить";
+                                        clicked => {
+                                            Backend.edit-folder(f.id);
+                                        }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    PButton {
+                                        width: 84px;
+                                        height: 34px;
+                                        kind: 2;
+                                        text: "Удалить";
+                                        clicked => {
+                                            Backend.delete-folder(f.id);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !Backend.editor-open: PButton {
+                        text: "Новая папка";
+                        clicked => {
+                            Backend.new-folder();
+                        }
+                    }
+                    if Backend.editor-open: Card {
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 10px;
+                            Text {
+                                text: Backend.editor-id == 0 ? "Новая папка" : "Изменить папку";
+                                color: Theme.ink;
+                                font-size: 16px;
+                                font-weight: 700;
+                            }
+                            Field {
+                                placeholder: "Название папки";
+                                text <=> Backend.editor-name;
+                            }
+                            Text {
+                                text: "Контакты в папке";
+                                color: Theme.muted;
+                                font-size: 13px;
+                            }
+                            if Backend.editor-picks.length == 0: Text {
+                                text: "В папку можно добавить только друзей. Сначала добавьте кого-нибудь во вкладке «Друзья».";
+                                color: Theme.muted;
+                                font-size: 14px;
+                                wrap: word-wrap;
+                            }
+                            for p[i] in Backend.editor-picks: PickRow {
+                                item: p;
+                                toggled => {
+                                    Backend.toggle-pick(i);
+                                }
+                            }
+                            if Backend.folder-error != "": Text {
+                                text: Backend.folder-error;
+                                color: Theme.attn;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                PButton {
+                                    text: "Сохранить";
+                                    clicked => {
+                                        Backend.save-folder(Backend.editor-name);
+                                    }
+                                }
+                                PButton {
+                                    kind: 1;
+                                    text: "Отмена";
+                                    clicked => {
+                                        Backend.cancel-folder();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 12px;
+                    }
+                    SectionTitle {
+                        text: "Аккаунт";
+                    }
+                    PButton {
+                        kind: 2;
+                        text: "Выйти";
+                        clicked => {
+                            Backend.logout();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ─────────── правая область ───────────
+
+component RightPane inherits Rectangle {
+    in property <bool> wide;
+    background: Theme.canvas;
+    if Backend.view == 1: FriendsPane {
+        width: parent.width;
+        height: parent.height;
+        wide: root.wide;
+    }
+    if Backend.view == 2: SettingsPane {
+        width: parent.width;
+        height: parent.height;
+        wide: root.wide;
+    }
+    if Backend.view == 3: GroupPane {
+        width: parent.width;
+        height: parent.height;
+        wide: root.wide;
+    }
+    if Backend.view == 4: NewGroupPane {
+        width: parent.width;
+        height: parent.height;
+        wide: root.wide;
+    }
+    if Backend.view == 5: ProfilePane {
+        width: parent.width;
+        height: parent.height;
+        wide: root.wide;
+    }
+    if Backend.view == 0 && Backend.peer-id != 0: ChatPane {
+        width: parent.width;
+        height: parent.height;
+        wide: root.wide;
+    }
+    if Backend.view == 0 && Backend.peer-id == 0: VerticalLayout {
+        alignment: center;
+        spacing: 6px;
+        Text {
+            text: "Выберите контакт";
+            color: Theme.ink;
+            font-size: 18px;
+            font-weight: 700;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: "Esc закрывает открытый чат";
+            color: Theme.muted;
+            font-size: 13px;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+// Окно поверх всего: затемнение и карточка по центру
+component Modal inherits Rectangle {
+    in property <length> card-w: 420px;
+    in property <length> card-h: 200px;
+    callback dismiss();
+    background: #00000066;
+    TouchArea {
+        clicked => {
+            root.dismiss();
+        }
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(root.card-w, root.width - 32px);
+        height: min(root.card-h, root.height - 32px);
+        background: Theme.canvas;
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: Theme.line-strong;
+        clip: true;
+        TouchArea { }
+        @children
+    }
+}
+
+// ─────────── корень ───────────
+
+component MainPage inherits Rectangle {
+    property <bool> wide: root.width >= 720px;
+    property <bool> list-visible: Backend.view == 0 && Backend.peer-id == 0;
+    background: Theme.canvas;
+
+    // Esc по порядку: закрыть и очистить поиск → закрыть друзья/настройки → закрыть чат
+    scope := FocusScope {
+        width: root.width;
+        height: root.height;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (Backend.confirm-open) {
+                    Backend.confirm-no();
+                    return accept;
+                }
+                if (Backend.forward-open) {
+                    Backend.forward-cancel();
+                    return accept;
+                }
+                if (Backend.menu-open) {
+                    Backend.menu-open = false;
+                    return accept;
+                }
+                if (Backend.selecting) {
+                    Backend.cancel-select();
+                    return accept;
+                }
+                if (Backend.edit-active) {
+                    Backend.cancel-edit();
+                    return accept;
+                }
+                if (Backend.reply-active) {
+                    Backend.cancel-reply();
+                    return accept;
+                }
+                if (Backend.search-focused || Backend.query != "") {
+                    Backend.query = "";
+                    Backend.search-changed("");
+                    scope.focus();
+                    return accept;
+                }
+                if (Backend.view != 0) {
+                    Backend.view = 0;
+                    return accept;
+                }
+                if (Backend.peer-id != 0) {
+                    Backend.close-chat();
+                    return accept;
+                }
+            }
+            return reject;
+        }
+
+        if root.wide: Rail {
+            x: 0px;
+            y: 0px;
+            width: 64px;
+            height: root.height;
+        }
+        if root.wide: ListPane {
+            x: 64px;
+            y: 0px;
+            width: 300px;
+            height: root.height;
+        }
+        if root.wide: Rectangle {
+            x: 364px;
+            y: 0px;
+            width: 1px;
+            height: root.height;
+            background: Theme.line;
+        }
+        if root.wide: RightPane {
+            x: 365px;
+            y: 0px;
+            width: root.width - 365px;
+            height: root.height;
+            wide: true;
+        }
+        if !root.wide && root.list-visible: ListPane {
+            narrow: true;
+            width: root.width;
+            height: root.height;
+        }
+        if !root.wide && !root.list-visible: RightPane {
+            width: root.width;
+            height: root.height;
+            wide: false;
+        }
+    }
+
+    // «Переслать»: выбор чатов
+    if Backend.forward-open: Modal {
+        card-w: 420px;
+        card-h: 560px;
+        dismiss => {
+            Backend.forward-cancel();
+        }
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            Text {
+                text: "Переслать";
+                color: Theme.ink;
+                font-size: 18px;
+                font-weight: 700;
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    for p[i] in Backend.forward-picks: PickRow {
+                        item: p;
+                        toggled => {
+                            Backend.forward-toggle(i);
+                        }
+                    }
+                }
+            }
+            if Backend.forward-error != "": Text {
+                text: Backend.forward-error;
+                color: Theme.attn;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                PButton {
+                    kind: 1;
+                    text: "Отмена";
+                    clicked => {
+                        Backend.forward-cancel();
+                    }
+                }
+                PButton {
+                    text: Backend.forward-count > 0 ? "Переслать (\{Backend.forward-count})" : "Переслать";
+                    enabled: Backend.forward-count > 0;
+                    clicked => {
+                        Backend.forward-confirm();
+                    }
+                }
+            }
+        }
+    }
+
+    // подтверждение удаления
+    if Backend.confirm-open: Modal {
+        card-w: 360px;
+        card-h: 170px;
+        dismiss => {
+            Backend.confirm-no();
+        }
+        VerticalLayout {
+            padding: 18px;
+            spacing: 14px;
+            Text {
+                text: Backend.confirm-text;
+                color: Theme.ink;
+                font-size: 15px;
+                wrap: word-wrap;
+                vertical-stretch: 1;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                PButton {
+                    kind: 1;
+                    text: "Отмена";
+                    clicked => {
+                        Backend.confirm-no();
+                    }
+                }
+                PButton {
+                    kind: 2;
+                    text: "Удалить";
+                    clicked => {
+                        Backend.confirm-yes();
+                    }
+                }
+            }
+        }
+    }
+
+    init => {
+        scope.focus();
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "FNLink";
+    min-width: 340px;
+    min-height: 480px;
+    preferred-width: 1000px;
+    preferred-height: 680px;
+    background: Theme.paper;
+
+    in property <bool> dark: Backend.dark;
+    changed dark => {
+        Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    init => {
+        Palette.color-scheme = Backend.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // отступы под вырезы и системные панели (Android)
+    if !Backend.logged-in: AuthPage {
+        x: root.safe-area-insets.left;
+        y: root.safe-area-insets.top;
+        width: root.width - root.safe-area-insets.left - root.safe-area-insets.right;
+        height: root.height - root.safe-area-insets.top - root.safe-area-insets.bottom;
+    }
+    if Backend.logged-in: MainPage {
+        x: root.safe-area-insets.left;
+        y: root.safe-area-insets.top;
+        width: root.width - root.safe-area-insets.left - root.safe-area-insets.right;
+        height: root.height - root.safe-area-insets.top - root.safe-area-insets.bottom;
+    }
+}

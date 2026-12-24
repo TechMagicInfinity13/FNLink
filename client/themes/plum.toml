@@ -1,0 +1,11 @@
+# Тёмная с фиолетовым оттенком.
+id = "plum"
+name = "Слива"
+base = "dark"
+order = 40
+
+[colors]
+bg = "#231B26"
+text = "#EFE6EC"
+rail = "#171119"
+accent = "#B07BC2"

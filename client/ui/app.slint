@@ -3938,6 +3938,8 @@ component MainPage inherits Rectangle {
 
 export component MainWindow inherits Window {
     title: "FNLink";
+    // значок окна (X11, заголовок окна в Windows); в Wayland значок берётся из ярлыка по app_id
+    icon: @image-url("../../packaging/linux/fnlink.png");
     min-width: 340px;
     min-height: 480px;
     preferred-width: 1000px;

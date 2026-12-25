@@ -4,5 +4,6 @@ Name=FNLink
 Comment=Мессенджер FNLink
 Exec=fnlink
 Icon=fnlink
+StartupWMClass=fnlink
 Terminal=false
 Categories=Network;InstantMessaging;Chat;

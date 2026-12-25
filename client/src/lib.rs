@@ -11,9 +11,16 @@ pub mod ws;
 
 use std::path::PathBuf;
 
+/// Идентификатор приложения (имя файла ярлыка без `.desktop`).
+const APP_ID: &str = "fnlink";
+
 /// Запуск приложения. `data_dir` — папка для локальных данных (сессия).
 pub fn run(data_dir: PathBuf) -> Result<(), slint::PlatformError> {
     let ui = MainWindow::new()?;
+    // Идентификатор приложения для Linux (Wayland: app_id, X11: класс окна). Он должен совпадать с именем
+    // ярлыка packaging/linux/fnlink.desktop: по нему панель задач объединяет окно и закреплённую иконку.
+    // Без него появлялась вторая, безымянная иконка. На Windows и Android вызов ничего не делает.
+    let _ = slint::set_xdg_app_id(APP_ID);
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()

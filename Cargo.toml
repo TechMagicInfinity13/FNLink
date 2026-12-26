@@ -6,7 +6,7 @@ resolver = "2"
 # Её поднимают вручную перед выпуском; по ней workflow «Build and Release»
 # называет релиз (v<версия>) и файлы. См. docs/releases.md.
 [workspace.package]
-version = "1.6.1"
+version = "1.6.2"
 
 [profile.release]
 lto = true

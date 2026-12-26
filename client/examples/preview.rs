@@ -195,7 +195,7 @@ fn main() {
     fnlink_client::themes::apply(&ui, def);
     b.set_theme_id(def.id.clone().into());
     b.set_themes(model(fnlink_client::themes::items(&all_themes)));
-    b.set_server("http://127.0.0.1:3000".into());
+    b.set_server("https://fnlink2.duckdns.org".into());
     if screen == "auth" {
         b.set_error("Неверный логин или пароль".into());
     } else {

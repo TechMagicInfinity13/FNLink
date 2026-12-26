@@ -231,13 +231,20 @@ fn group_preview(m: &GroupMessage, me: i64) -> String {
     }
 }
 
-fn default_server() -> &'static str {
-    // 10.0.2.2 — адрес компьютера-хоста из эмулятора Android
-    if cfg!(target_os = "android") {
-        "http://10.0.2.2:3000"
-    } else {
-        "http://127.0.0.1:3000"
+/// Сервер, к которому подключается приложение. Поля выбора сервера в интерфейсе нет.
+const DEFAULT_SERVER: &str = "https://fnlink2.duckdns.org";
+
+/// Адрес сервера. Порядок выбора:
+///  1. переменная окружения `FNLINK_SERVER` (для разработки: `FNLINK_SERVER=http://127.0.0.1:3000`);
+///  2. адрес, заданный при сборке переменной `FNLINK_DEFAULT_SERVER`;
+///  3. `DEFAULT_SERVER`.
+fn server_url() -> String {
+    if let Ok(v) = std::env::var("FNLINK_SERVER") {
+        if !v.trim().is_empty() {
+            return v.trim().to_string();
+        }
     }
+    option_env!("FNLINK_DEFAULT_SERVER").unwrap_or(DEFAULT_SERVER).to_string()
 }
 
 /// Фото из кэша, если оно есть и актуально (версия совпадает).
@@ -385,10 +392,7 @@ impl App {
         let b = ui.global::<Backend>();
         let saved = store::load(&self.dir);
         self.apply_theme(ui, &saved.theme_id());
-        b.set_server(saved.server.into());
-        if b.get_server().is_empty() {
-            b.set_server(default_server().into());
-        }
+        b.set_server(crate::api::normalize_server(&server_url()).into());
 
         macro_rules! on {
             ($setter:ident, |$app:ident $(, $arg:ident)*| $body:expr) => {{
@@ -396,9 +400,10 @@ impl App {
                 b.$setter(move |$($arg),*| $body);
             }};
         }
-        on!(on_login, |a, server, user, pw| a.login(server.to_string(), user.to_string(), pw.to_string()));
-        on!(on_register, |a, server, nick, pw, pw2| {
-            a.register(server.to_string(), nick.to_string(), pw.to_string(), pw2.to_string())
+        // адрес из интерфейса не используется: сервер всегда один (см. server_url)
+        on!(on_login, |a, _server, user, pw| a.login(server_url(), user.to_string(), pw.to_string()));
+        on!(on_register, |a, _server, nick, pw, pw2| {
+            a.register(server_url(), nick.to_string(), pw.to_string(), pw2.to_string())
         });
         on!(on_logout, |a| a.logout_local(""));
         on!(on_retry, |a| a.retry());
@@ -467,10 +472,16 @@ impl App {
     pub fn restore_session(self: &Arc<Self>) {
         let saved = store::load(&self.dir);
         let Some(token) = saved.token.clone() else { return };
+        let server = server_url();
+        if crate::api::normalize_server(&saved.server) != crate::api::normalize_server(&server) {
+            // сессия осталась от другого сервера (например, от старой версии): её токен чужому серверу не отправляем
+            store::update(&self.dir, |s| s.token = None);
+            return;
+        }
         self.ui(|ui| ui.global::<Backend>().set_restoring(true));
         let app = self.clone();
         self.rt.spawn(async move {
-            let api = Api::new(&saved.server, Some(token.clone()));
+            let api = Api::new(&server, Some(token.clone()));
             match api.me().await {
                 Ok(me) => app.start_session(api.base().to_string(), token, me),
                 Err(e) => {

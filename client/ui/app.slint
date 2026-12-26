@@ -949,10 +949,6 @@ component AuthPage inherits Rectangle {
                     Rectangle {
                         height: 4px;
                     }
-                    Field {
-                        placeholder: "Адрес сервера";
-                        text <=> Backend.server;
-                    }
                     if !root.register-mode: Field {
                         placeholder: "Ник";
                         text <=> root.a-user;
@@ -1005,6 +1001,14 @@ component AuthPage inherits Rectangle {
                         color: Theme.muted;
                         font-size: 13px;
                         wrap: word-wrap;
+                    }
+                    // адрес сервера выбрать нельзя; подпись показывает, куда идёт подключение
+                    Text {
+                        text: "Сервер: " + Backend.server;
+                        color: Theme.muted;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                        overflow: elide;
                     }
                 }
             }

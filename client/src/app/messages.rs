@@ -7,10 +7,10 @@ use std::sync::Arc;
 
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-use super::{all_rows, day_label, fmt_time, local_date, pick_items, plural, App, Forward, PickEntry, St};
+use super::{all_rows, day_label, fmt_time, local_date, pick_items, plural, App, Attachment, Buf, Forward, PickEntry, St, IMAGE_CACHE};
 use crate::{
     api::{GroupMessage, Message, Reply, P_REMOVE, ROLE_OWNER},
-    Backend, MsgItem,
+    avatar, photo, Backend, MsgItem,
 };
 
 /// Сообщение в общем виде: личное или из группы.
@@ -26,6 +26,11 @@ pub(super) struct D {
     pub read_at: i64,
     pub reply: Option<Reply>,
     pub can_delete: bool,
+    /// фото: id (0 — нет), размеры и, если уже скачано, сама картинка
+    pub image: i64,
+    pub image_w: i64,
+    pub image_h: i64,
+    pub image_buf: Option<Buf>,
 }
 
 pub(super) struct View {
@@ -33,6 +38,8 @@ pub(super) struct View {
     pub me: i64,
     pub read_upto: i64,
     pub group: bool,
+    /// «Избранное»: чат с самим собой
+    pub favorite: bool,
     pub selected: std::collections::BTreeSet<i64>,
     pub selecting: bool,
     /// как называть автора в плашке «Ответ»
@@ -72,9 +79,22 @@ fn collect(st: &St) -> View {
                 // чужое можно убрать, если есть право и автор ниже по роли (или уже вышел из чата)
                 can_delete: m.from == me
                     || (can_mod && role_of(m.from).map(|r| r < my_role || my_role == ROLE_OWNER).unwrap_or(true)),
+                image: m.image,
+                image_w: m.image_w,
+                image_h: m.image_h,
+                image_buf: st.images.get(&m.image).cloned(),
             })
             .collect();
-        View { msgs, me, read_upto: 0, group: true, selected: st.selected.clone(), selecting: st.selecting, peer_nick: String::new() }
+        View {
+            msgs,
+            me,
+            read_upto: 0,
+            group: true,
+            favorite: false,
+            selected: st.selected.clone(),
+            selecting: st.selecting,
+            peer_nick: String::new(),
+        }
     } else {
         let peer = st.peer.as_ref();
         let read_upto =
@@ -93,6 +113,10 @@ fn collect(st: &St) -> View {
                 read_at: m.read_at,
                 reply: m.reply.clone(),
                 can_delete: m.from == me,
+                image: m.image,
+                image_w: m.image_w,
+                image_h: m.image_h,
+                image_buf: st.images.get(&m.image).cloned(),
             })
             .collect();
         View {
@@ -100,6 +124,7 @@ fn collect(st: &St) -> View {
             me,
             read_upto,
             group: false,
+            favorite: peer.map(|p| p.id == me).unwrap_or(false),
             selected: st.selected.clone(),
             selecting: st.selecting,
             peer_nick: peer.map(|p| p.nick.clone()).unwrap_or_default(),
@@ -126,8 +151,10 @@ impl App {
     // ───────────── показ ─────────────
 
     /// Перерисовывает список сообщений открытого чата.
-    pub(super) fn push_messages(&self) {
+    pub(super) fn push_messages(self: &Arc<Self>) {
         let v = collect(&self.st.lock().unwrap());
+        // фото, которых ещё нет в памяти: скачаем и перерисуем список
+        let missing: Vec<i64> = v.msgs.iter().filter(|m| m.image > 0 && m.image_buf.is_none()).map(|m| m.image).collect();
         self.ui(move |ui| {
             // серия = подряд идущие сообщения одного автора в один день с паузой меньше 5 минут
             let same_group = |a: &D, b: &D| {
@@ -150,7 +177,7 @@ impl App {
                         // время показываем у последнего в серии; изменённое сообщение помечаем всегда
                         show_time: i + 1 == n || !same_group(m, &msgs[i + 1]) || m.edited,
                         // галочки «прочитано» есть только в личных чатах
-                        status: if v.group || !mine { 0 } else if m.id <= v.read_upto { 2 } else { 1 },
+                        status: if v.group || v.favorite || !mine { 0 } else if m.id <= v.read_upto { 2 } else { 1 },
                         sender: if v.group && !mine { m.sender.clone().into() } else { "".into() },
                         id: m.id as i32,
                         has_reply: reply.is_some(),
@@ -159,14 +186,25 @@ impl App {
                             .map(|r| if r.sender.is_empty() { String::new() } else { r.sender.clone() })
                             .unwrap_or_default()
                             .into(),
-                        reply_text: reply.map(|r| excerpt(&r.body)).unwrap_or_default().into(),
+                        reply_text: reply
+                            .map(|r| {
+                                let t = excerpt(&r.body);
+                                if t.is_empty() && !r.deleted { "Фото".to_string() } else { t }
+                            })
+                            .unwrap_or_default()
+                            .into(),
                         reply_deleted: reply.map(|r| r.deleted).unwrap_or(false),
                         fwd: m.fwd.clone().into(),
                         edited: m.edited,
                         selected: v.selected.contains(&m.id),
-                        read_text: if !v.group && mine { read_text(m, v.read_upto).into() } else { "".into() },
+                        read_text: if !v.group && !v.favorite && mine { read_text(m, v.read_upto).into() } else { "".into() },
                         can_edit: mine && m.fwd.is_empty(),
                         can_delete: m.can_delete,
+                        has_image: m.image > 0,
+                        image_ready: m.image_buf.is_some(),
+                        image_w: m.image_w as i32,
+                        image_h: m.image_h as i32,
+                        image: m.image_buf.as_ref().map(|b| slint::Image::from_rgba8(b.clone())).unwrap_or_default(),
                     }
                 })
                 .collect();
@@ -180,6 +218,117 @@ impl App {
                 b.set_messages_version(b.get_messages_version() + 1);
             }
         });
+        if !missing.is_empty() {
+            self.want_images(missing);
+        }
+    }
+
+    /// Скачивает фото сообщений, которых нет в памяти, и затем перерисовывает список.
+    fn want_images(self: &Arc<Self>, ids: Vec<i64>) {
+        let (api, todo) = {
+            let mut st = self.st.lock().unwrap();
+            let Some(api) = st.api.clone() else { return };
+            let mut todo = Vec::new();
+            for id in ids {
+                if !st.images.contains_key(&id) && st.image_loading.insert(id) {
+                    todo.push(id);
+                }
+            }
+            (api, todo)
+        };
+        for id in todo {
+            let app = self.clone();
+            let api = api.clone();
+            self.rt.spawn(async move {
+                let buf = match api.image(id).await {
+                    Ok(bytes) => tokio::task::spawn_blocking(move || avatar::decode(&bytes)).await.ok().flatten(),
+                    Err(_) => None,
+                };
+                let loaded = buf.is_some();
+                {
+                    let mut st = app.st.lock().unwrap();
+                    st.image_loading.remove(&id);
+                    if let Some(b) = buf {
+                        st.images.insert(id, b);
+                        st.image_order.push(id);
+                        while st.image_order.len() > IMAGE_CACHE {
+                            let old = st.image_order.remove(0);
+                            st.images.remove(&old);
+                        }
+                    }
+                }
+                // при ошибке заново не пробуем, пока список не перерисуют по другому поводу
+                if loaded {
+                    app.push_messages();
+                }
+            });
+        }
+    }
+
+    /// Открывает фото сообщения на весь экран.
+    pub(super) fn open_image(self: &Arc<Self>, msg_id: i64) {
+        let Some((m, _)) = self.find(msg_id) else { return };
+        let Some(buf) = m.image_buf else { return };
+        self.ui(move |ui| {
+            let b = ui.global::<Backend>();
+            b.set_viewer_image(slint::Image::from_rgba8(buf));
+            b.set_viewer_open(true);
+        });
+    }
+
+    // ───────────── фото для отправки ─────────────
+
+    /// «Прикрепить фото»: диалог выбора файла, уменьшение и сжатие, затем фото ждёт отправки рядом с полем ввода.
+    pub(super) fn pick_photo(self: &Arc<Self>) {
+        {
+            let st = self.st.lock().unwrap();
+            if st.editing.is_some() {
+                return; // у отправленного сообщения фото не меняется
+            }
+        }
+        self.ui(|ui| {
+            let b = ui.global::<Backend>();
+            b.set_attach_busy(true);
+            b.set_chat_error("".into());
+        });
+        let app = self.clone();
+        self.rt.spawn(async move {
+            let fail = |app: &Arc<App>, msg: String| {
+                app.ui(move |ui| {
+                    let b = ui.global::<Backend>();
+                    b.set_attach_busy(false);
+                    b.set_chat_error(msg.into());
+                })
+            };
+            match photo::pick().await {
+                Ok(None) => app.ui(|ui| ui.global::<Backend>().set_attach_busy(false)), // диалог закрыли
+                Ok(Some(bytes)) => {
+                    let size = bytes.len();
+                    let for_thumb = bytes.clone();
+                    let thumb = tokio::task::spawn_blocking(move || avatar::decode(&for_thumb)).await.ok().flatten();
+                    let Some(thumb) = thumb else { return fail(&app, "Не удалось показать фото".into()) };
+                    app.st.lock().unwrap().attachment = Some(Attachment { bytes });
+                    app.ui(move |ui| {
+                        let b = ui.global::<Backend>();
+                        b.set_attach_thumb(slint::Image::from_rgba8(thumb));
+                        b.set_attach_info(format!("Фото · {} КБ", size.div_ceil(1024)).into());
+                        b.set_attach_active(true);
+                        b.set_attach_busy(false);
+                    });
+                }
+                Err(msg) => fail(&app, msg),
+            }
+        });
+    }
+
+    pub(super) fn cancel_attach(self: &Arc<Self>) {
+        self.attachment_sent();
+    }
+
+    /// Убирает выбранное фото (после отправки или по кнопке отмены).
+    pub(super) fn attachment_sent(self: &Arc<Self>) {
+        self.st.lock().unwrap().attachment = None;
+        self.ui(|ui| ui.global::<Backend>().set_attach_active(false));
     }
 
     /// Обновляет только отметки выбора (без перерисовки списка и прокрутки).
@@ -214,6 +363,7 @@ impl App {
             st.selected.clear();
             st.forward = None;
             st.pending_delete = None;
+            st.attachment = None;
             e
         };
         self.ui(move |ui| {
@@ -225,6 +375,9 @@ impl App {
             b.set_menu_open(false);
             b.set_forward_open(false);
             b.set_confirm_open(false);
+            b.set_attach_active(false);
+            b.set_attach_busy(false);
+            b.set_viewer_open(false);
             b.set_jump_target(0);
             if was_editing {
                 b.set_draft("".into());
@@ -295,7 +448,7 @@ impl App {
         } else {
             peer_nick
         };
-        let text = excerpt(&m.body);
+        let text = if m.body.trim().is_empty() && m.image > 0 { "Фото".to_string() } else { excerpt(&m.body) };
         self.ui(move |ui| {
             let b = ui.global::<Backend>();
             b.set_edit_active(false);
@@ -493,7 +646,7 @@ impl App {
     }
 
     /// Убирает сообщения из открытого чата и помечает ответы на них как «удалено».
-    pub(super) fn remove_messages(&self, ids: &[i64]) {
+    pub(super) fn remove_messages(self: &Arc<Self>, ids: &[i64]) {
         {
             let mut st = self.st.lock().unwrap();
             st.messages.retain(|m| !ids.contains(&m.id));
@@ -634,7 +787,7 @@ impl App {
     // ───────────── события и локальные обновления ─────────────
 
     /// Подставляет в открытый чат изменённое сообщение и обновляет цитаты на него.
-    pub(super) fn replace_message(&self, m: Message) {
+    pub(super) fn replace_message(self: &Arc<Self>, m: Message) {
         {
             let mut st = self.st.lock().unwrap();
             for x in st.messages.iter_mut() {
@@ -649,7 +802,7 @@ impl App {
         self.push_messages();
     }
 
-    pub(super) fn replace_group_message(&self, m: GroupMessage) {
+    pub(super) fn replace_group_message(self: &Arc<Self>, m: GroupMessage) {
         {
             let mut st = self.st.lock().unwrap();
             for x in st.gmessages.iter_mut() {

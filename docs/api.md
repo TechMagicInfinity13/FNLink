@@ -27,7 +27,8 @@
 ```jsonc
 User     { "id": 2, "nick": "Марат Юсупов", "username": "marat_yusupov", "bio": "Люблю горы", "avatar": 7 }
 Message  { "id": 17, "from": 1, "to": 2, "body": "привет", "created_at": 1797561575,
-           "edited_at": 0, "fwd": "", "read_at": 0, "reply": Reply|null }
+           "edited_at": 0, "fwd": "", "read_at": 0, "reply": Reply|null,
+           "image": 0, "image_w": 0, "image_h": 0 }
 Reply    { "id": 12, "sender": "Аня", "body": "цитата до 140 символов", "deleted": false }
 Chat     { "user": User, "last_message": Message|null, "unread": 3,
            "online": true, "last_seen": 1797561000|null, "read_upto": 15 }
@@ -95,15 +96,26 @@ curl -s http://127.0.0.1:3000/me -H "Authorization: Bearer c27d…"
 | Метод и путь | Тело / параметры | Ответ |
 |---|---|---|
 | `GET /chats` | — | `[Chat]` — друзья с последним сообщением, непрочитанными, статусом |
-| `POST /messages` | `{to, body, reply_to?}` | `Message` |
+| `POST /messages` | `{to, body, reply_to?, image_id?}` | `Message` |
+| `POST /images` | тело — сама картинка (JPEG или PNG) | `{"id", "w", "h"}` |
+| `GET /images/:id` | — | картинка (`Content-Type: image/jpeg` или `image/png`) или 404 |
 | `GET /messages/:user_id` | `?limit=50&before=<id>` | `[Message]` от старых к новым |
 | `POST /messages/:user_id/read` | — | `{"status":"ok"}` |
 | `PUT /messages/by-id/:id` | `{body}` | `Message` |
 | `POST /messages/delete` | `{ids:[id]}` | `{"deleted":[id]}` |
 | `POST /forward` | `{from:{kind,id}, ids:[id], to:{kind,id}}` | `{"count":N}` |
 
-- `body`: 1–4000 символов (после обрезки пробелов по краям).
-- Писать можно только друзьям, иначе 403 «писать можно только друзьям».
+- `body`: 1–4000 символов (после обрезки пробелов по краям); у сообщения с фото текст (подпись) можно не писать.
+- Писать можно только друзьям, иначе 403 «писать можно только друзьям». Исключение: можно писать **самому себе**, это «Избранное».
+- **Избранное** — обычный личный чат, где `to` равно вашему id. В `GET /chats` оно есть всегда и стоит первым (`user` — вы
+  сами, `online: true`, `unread: 0`); писать, править, удалять, пересылать туда и оттуда можно как в любом чате. Другие
+  пользователи этих сообщений не видят. `POST /messages/:user_id/read` для себя ничего не делает.
+- **Фото** загружается в два шага: `POST /images` (до 400 КБ и 2048×2048, иначе 413 или 400), затем его `id` указывается в
+  `image_id` при отправке сообщения (в личный чат и в группу). Прикрепить можно только своё фото (403 на чужое, 404 на
+  несуществующее). В сообщении приходят `image` (id, 0 — без фото) и `image_w`, `image_h` — размеры, чтобы заранее отвести
+  место. Скачать фото (`GET /images/:id`) могут участники чата, где оно есть, и автор загрузки (посторонним 404). При
+  пересылке копируется только ссылка на то же фото. Фото, ни разу не отправленные, сервер удаляет через час.
+  Клиент заранее уменьшает снимок (длинная сторона до 1280 px) и сжимает JPEG примерно до 350 КБ и ниже.
 - История: по умолчанию 50 сообщений, максимум 100 за запрос. Для более старых передайте `before` — id самого
   старого из уже загруженных.
 - `GET /chats` отсортирован по последнему сообщению (свежие сверху).
@@ -138,7 +150,8 @@ GroupSummary { "id": 1, "name": "11Б", "my_role": 2, "my_perms": 63, "muted_unt
                "member_count": 24, "last_message": GroupMessage|null, "unread": 2 }
 GroupMessage { "id": 5, "group_id": 1, "from": 2, "sender": "Марат Юсупов",
                "body": "привет", "created_at": 1797561575,
-               "edited_at": 0, "fwd": "", "reply": Reply|null }
+               "edited_at": 0, "fwd": "", "reply": Reply|null,
+               "image": 0, "image_w": 0, "image_h": 0 }
 GroupMember  { "user": User, "role": 0, "perms": 0, "muted_until": 0,
                "promoted_by": null, "online": true }
 GroupDetail  { "id": 1, "name": "11Б", "owner_id": 1, "my_role": 2, "my_perms": 63,
@@ -165,7 +178,7 @@ GroupDetail  { "id": 1, "name": "11Б", "owner_id": 1, "my_role": 2, "my_perms":
 | `DELETE /groups/:id/bans/:uid` | — | право `2` | `GroupDetail` |
 | `POST /groups/:id/transfer` | `{user_id}` | владелец | `GroupDetail` |
 | `GET /groups/:id/messages` | `?limit=50&before=<id>` | участник | `[GroupMessage]` |
-| `POST /groups/:id/messages` | `{body, reply_to?}` | участник, не заглушён | `GroupMessage` |
+| `POST /groups/:id/messages` | `{body, reply_to?, image_id?}` | участник, не заглушён | `GroupMessage` |
 | `PUT /groups/:id/messages/:mid` | `{body}` | автор сообщения, не заглушён | `GroupMessage` |
 | `POST /groups/:id/messages/delete` | `{ids:[id]}` | свои; чужие — право `8` и роль выше автора | `{"deleted":[id]}` |
 | `POST /groups/:id/read` | — | участник | `{"status":"ok"}` |

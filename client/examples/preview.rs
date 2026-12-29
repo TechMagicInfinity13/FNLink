@@ -132,8 +132,15 @@ fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(v))
 }
 
+fn favorites() -> ChatItem {
+    let mut c = chat(1, "Избранное", "", "Заметки, фото и сообщения для себя", "", 0, false);
+    c.favorite = true;
+    c
+}
+
 fn all_chats() -> Vec<ChatItem> {
     vec![
+        favorites(),
         group_chat(-1, "11Б класс", "Ольга Петровна: Контрольная в четверг", "13:05", 2),
         chat(2, "Марат Юсупов", "marat_yusupov", "Вы: давай в 6 у школы", "14:02", 0, true),
         chat(3, "Лена Охотникова", "lena_okh", "Скинь фото доски, пожалуйста", "13:40", 3, true),
@@ -330,6 +337,67 @@ fn main() {
                 }
                 b.set_messages(model(v));
                 b.set_messages_version(1); // прокрутить в конец, как при открытии чата
+            }
+            "photomsg" => {
+                open_chat(&b);
+                let mut v = rich();
+                v.truncate(3);
+                let mut photo = msg2("", false, "15:10", "", false, true, 0);
+                photo.id = 20;
+                photo.has_image = true;
+                photo.image_ready = true;
+                photo.image_w = 1280;
+                photo.image_h = 853;
+                photo.image = fake_photo([60, 140, 200], [30, 90, 60]);
+                let mut mine = msg2("Вот, смотри, какой вид с горы", true, "15:12", "", false, true, 2);
+                mine.id = 21;
+                mine.has_image = true;
+                mine.image_ready = true;
+                mine.image_w = 900;
+                mine.image_h = 1200;
+                mine.image = fake_photo([230, 140, 60], [120, 60, 160]);
+                let mut loading = msg2("А это ещё грузится", false, "15:13", "", false, true, 0);
+                loading.id = 22;
+                loading.has_image = true;
+                loading.image_ready = false;
+                loading.image_w = 1280;
+                loading.image_h = 720;
+                v.push(photo);
+                v.push(mine);
+                v.push(loading);
+                b.set_messages(model(v));
+            }
+            "attach" => {
+                open_rich(&b);
+                b.set_attach_active(true);
+                b.set_attach_thumb(fake_photo([60, 140, 200], [30, 90, 60]));
+                b.set_attach_info("Фото · 238 КБ".into());
+                b.set_draft("Смотри, какая красота".into());
+            }
+            "fav" => {
+                b.set_peer_id(1);
+                b.set_chat_is_favorite(true);
+                b.set_peer_nick("Избранное".into());
+                b.set_peer_initial("И".into());
+                b.set_peer_status("личные заметки".into());
+                let mut note = msg2("Купить: молоко, хлеб, батарейки для пульта", true, "09:12", "Сегодня", false, true, 0);
+                note.id = 1;
+                let mut photo = msg2("Расписание звонков", true, "09:14", "", false, true, 0);
+                photo.id = 2;
+                photo.has_image = true;
+                photo.image_ready = true;
+                photo.image_w = 1000;
+                photo.image_h = 700;
+                photo.image = fake_photo([200, 160, 60], [80, 60, 30]);
+                let mut fwd = msg2("Контрольная переносится на четверг, всем передайте", true, "09:20", "", false, true, 0);
+                fwd.id = 3;
+                fwd.fwd = "Ольга Петровна".into();
+                b.set_messages(model(vec![note, photo, fwd]));
+            }
+            "viewer" => {
+                open_chat(&b);
+                b.set_viewer_image(fake_photo([60, 140, 200], [30, 90, 60]));
+                b.set_viewer_open(true);
             }
             "photos" => {
                 open_rich(&b);

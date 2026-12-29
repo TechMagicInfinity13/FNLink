@@ -129,6 +129,7 @@ impl App {
             b.set_peer_online(false);
             b.set_peer_status(members_text(summary.member_count).into());
             b.set_chat_is_group(true);
+            b.set_chat_is_favorite(false);
             b.set_chat_readonly(readonly_text(summary.muted_until).into());
             b.set_member_open(0);
             b.set_peer_id(-(gid as i32));
@@ -249,7 +250,7 @@ impl App {
         }
     }
 
-    pub(super) fn append_group_message(&self, m: GroupMessage) -> bool {
+    pub(super) fn append_group_message(self: &Arc<Self>, m: GroupMessage) -> bool {
         {
             let mut st = self.st.lock().unwrap();
             if st.group_open != Some(m.group_id) || st.gmessages.iter().any(|x| x.id == m.id) {
@@ -263,7 +264,7 @@ impl App {
     }
 
     /// true — открыт групповой чат, и сообщение обработано здесь.
-    pub(super) fn send_group_message(self: &Arc<Self>, text: &str, reply_to: Option<i64>) -> bool {
+    pub(super) fn send_group_message(self: &Arc<Self>, text: &str, reply_to: Option<i64>, attachment: Option<Vec<u8>>) -> bool {
         let (api, gid, muted_until) = {
             let st = self.st.lock().unwrap();
             (st.api.clone(), st.group_open, st.group.as_ref().map(|g| g.muted_until).unwrap_or(0))
@@ -279,27 +280,27 @@ impl App {
         let app = self.clone();
         let text = text.to_string();
         self.rt.spawn(async move {
-            match api.send_group_message(gid, &text, reply_to).await {
+            let image_id = match attachment {
+                Some(bytes) => match api.upload_image(bytes).await {
+                    Ok(u) => Some(u.id),
+                    Err(e) => return app.send_failed(e, text),
+                },
+                None => None,
+            };
+            match api.send_group_message(gid, &text, reply_to, image_id).await {
                 Ok(m) => {
+                    if image_id.is_some() {
+                        app.attachment_sent();
+                    }
                     if app.append_group_message(m) {
                         app.refresh_groups();
                     }
                 }
                 Err(e) => {
-                    if e.unauthorized {
-                        return app.handle_err(&e);
-                    }
-                    if e.not_found {
+                    if e.not_found && !e.unauthorized {
                         return app.drop_group(gid);
                     }
-                    let msg = format!("Не отправлено: {}", e.message);
-                    app.ui(move |ui| {
-                        let b = ui.global::<Backend>();
-                        b.set_chat_error(msg.into());
-                        if b.get_draft().is_empty() {
-                            b.set_draft(text.into());
-                        }
-                    });
+                    app.send_failed(e, text);
                 }
             }
         });
@@ -557,10 +558,11 @@ impl App {
             let mut st = self.st.lock().unwrap();
             let Some(d) = st.group.as_ref() else { return };
             let taken: Vec<i64> = d.members.iter().map(|m| m.user.id).chain(d.banned.iter().map(|u| u.id)).collect();
+            let me_id = st.me.as_ref().map(|u| u.id);
             let picks: Vec<PickEntry> = st
                 .chats
                 .iter()
-                .filter(|c| !taken.contains(&c.user.id))
+                .filter(|c| Some(c.user.id) != me_id && !taken.contains(&c.user.id))
                 .map(|c| PickEntry {
                     id: c.user.id,
                     nick: c.user.nick.clone(),
@@ -641,9 +643,11 @@ impl App {
     pub(super) fn new_group_start(self: &Arc<Self>) {
         let picks = {
             let mut st = self.st.lock().unwrap();
+            let me_id = st.me.as_ref().map(|u| u.id);
             let picks: Vec<PickEntry> = st
                 .chats
                 .iter()
+                .filter(|c| Some(c.user.id) != me_id)
                 .map(|c| PickEntry {
                     id: c.user.id,
                     nick: c.user.nick.clone(),

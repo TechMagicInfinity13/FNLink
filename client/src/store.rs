@@ -14,6 +14,9 @@ pub struct Saved {
     /// id темы из client/themes/*.toml (пусто — тема по умолчанию)
     #[serde(default)]
     pub theme_id: String,
+    /// открыта ли справа от личного чата плашка с профилем собеседника
+    #[serde(default)]
+    pub profile_open: bool,
 }
 
 impl Saved {

@@ -17,6 +17,7 @@ export struct ChatItem {
     group: bool,
     photo: image,
     has-photo: bool,
+    favorite: bool,   // «Избранное»: чат с самим собой
 }
 
 export struct MsgItem {
@@ -40,6 +41,11 @@ export struct MsgItem {
     read-text: string, // для меню: «Прочитано в 14:32» / «Не прочитано» (только у своих в личных чатах)
     can-edit: bool,
     can-delete: bool,
+    image: image,       // фото сообщения (когда скачано)
+    has-image: bool,    // у сообщения есть фото
+    image-ready: bool,  // фото уже скачано
+    image-w: int,       // размеры нужны, чтобы заранее отвести место
+    image-h: int,
 }
 
 export struct UserItem {
@@ -288,6 +294,19 @@ export global Backend {
     callback remove-avatar();
     callback save-bio(string);
 
+    // «Избранное» и фото
+    in-out property <bool> chat-is-favorite: false;
+    in-out property <bool> attach-active: false;  // фото выбрано и ждёт отправки
+    in-out property <bool> attach-busy: false;    // фото обрабатывается
+    in-out property <image> attach-thumb;
+    in-out property <string> attach-info;
+    in-out property <bool> viewer-open: false;    // фото на весь экран
+    in-out property <image> viewer-image;
+    callback pick-photo();
+    callback cancel-attach();
+    callback open-image(int);
+    callback profile-open-changed(bool);
+
     // действия с сообщениями
     in-out property <bool> menu-open: false;
     in-out property <bool> reply-active: false;
@@ -423,6 +442,19 @@ component IconInfo inherits Path {
     commands: "M 12 3 A 9 9 0 1 1 11.99 3 Z M 12 11 L 12 17 M 12 7.5 L 12 7.6";
 }
 
+component IconPhoto inherits Path {
+    in property <color> tint: Theme.ink;
+    width: 22px;
+    height: 22px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: root.tint;
+    stroke-width: 1.8px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    commands: "M 5 5 H 19 A 2 2 0 0 1 21 7 V 17 A 2 2 0 0 1 19 19 H 5 A 2 2 0 0 1 3 17 V 7 A 2 2 0 0 1 5 5 Z M 3 16 L 8.5 11 L 13 15 L 16 12.5 L 21 17 M 15.5 8.5 L 15.5 8.6";
+}
+
 component IconBack inherits Path {
     in property <color> tint: Theme.ink;
     width: 22px;
@@ -545,11 +577,22 @@ component Avatar inherits Rectangle {
     in property <bool> square: false; // у групповых чатов аватар — скруглённый квадрат
     in property <image> photo;
     in property <bool> has-photo: false; // есть загруженное фото: вместо буквы показываем его
+    in property <bool> bookmark: false;  // «Избранное»: значок закладки вместо буквы
     width: root.size;
     height: root.size;
     border-radius: root.square ? root.size * 0.28 : root.size / 2;
-    background: Theme.avatar(root.tone);
-    if !root.has-photo: Text {
+    background: root.bookmark ? #3d7bd9 : Theme.avatar(root.tone);
+    if root.bookmark: Path {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.size * 0.46;
+        height: root.size * 0.46;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: white;
+        commands: "M 6 3 H 18 V 21 L 12 16.5 L 6 21 Z";
+    }
+    if !root.has-photo && !root.bookmark: Text {
         text: root.initial;
         color: white;
         font-size: root.size * 0.4;
@@ -1002,14 +1045,6 @@ component AuthPage inherits Rectangle {
                         font-size: 13px;
                         wrap: word-wrap;
                     }
-                    // адрес сервера выбрать нельзя; подпись показывает, куда идёт подключение
-                    Text {
-                        text: "Сервер: " + Backend.server;
-                        color: Theme.muted;
-                        font-size: 12px;
-                        horizontal-alignment: center;
-                        overflow: elide;
-                    }
                 }
             }
         }
@@ -1132,6 +1167,7 @@ component ChatRow inherits Rectangle {
                 tone: root.item.tone;
                 photo: root.item.photo;
                 has-photo: root.item.has-photo;
+                bookmark: root.item.favorite;
                 online: root.item.online;
                 ring: root.selected ? Theme.selected : (ta.has-hover ? Theme.hover : Theme.paper);
             }
@@ -1477,6 +1513,8 @@ component MsgBubble inherits Rectangle {
     callback toggle();
     // клик по цитате: перейти к исходному сообщению
     callback jump(int);
+    // клик по фото: показать на весь экран
+    callback open-image(int);
     // это сообщение — цель перехода: сообщает свою позицию в списке, чтобы список прокрутился к нему
     callback reveal(length, length);
     property <int> jump-seq: Backend.jump-seq;
@@ -1494,13 +1532,20 @@ component MsgBubble inherits Rectangle {
     property <length> sender-h: root.show-sender ? 17px : 0px;
     property <length> fwd-h: root.m.fwd != "" ? 19px : 0px;
     property <length> reply-h: root.m.has-reply ? 44px : 0px;
+    // фото: показываем целиком, не крупнее 300 px по ширине и 340 px по высоте
+    property <length> img-box: max(0px, min(300px, root.max-bubble - root.shift - 24px));
+    property <float> img-scale: (root.m.has-image && root.m.image-w > 0 && root.m.image-h > 0) ? min(1.0, min(root.img-box / (root.m.image-w * 1px), 340px / (root.m.image-h * 1px))) : 1.0;
+    property <length> img-w: root.m.has-image ? root.m.image-w * 1px * root.img-scale : 0px;
+    property <length> img-h: root.m.has-image ? root.m.image-h * 1px * root.img-scale : 0px;
+    property <length> img-block: root.m.has-image ? root.img-h + 8px : 0px;
+    property <length> body-h: root.m.text == "" ? 0px : body.preferred-height;
     // в режиме выбора слева появляется кружок: сдвигаем чужие сообщения вправо
     property <length> shift: Backend.selecting ? 34px : 0px;
     property <string> stamp-text: (root.m.edited ? "изм. " : "") + root.m.time;
     property <length> quote-w: root.m.has-reply ? max(rname.preferred-width, rtext.preferred-width) + 22px : 0px;
-    property <length> head-w: max(root.show-sender ? sender.preferred-width : 0px, max(root.m.fwd != "" ? fwd.preferred-width : 0px, root.quote-w));
+    property <length> head-w: max(root.show-sender ? sender.preferred-width : 0px, max(root.m.fwd != "" ? fwd.preferred-width : 0px, max(root.quote-w, root.img-w)));
     property <length> bubble-w: min(root.max-bubble - root.shift, max(max(measure.preferred-width, root.head-w), root.m.show-time ? stamp.preferred-width + root.ticks-w : 0px) + 24px);
-    property <length> bubble-h: root.sender-h + root.fwd-h + root.reply-h + body.preferred-height + (root.m.show-time ? 16px : 0px) + 16px;
+    property <length> bubble-h: root.sender-h + root.fwd-h + root.reply-h + root.img-block + root.body-h + (root.m.show-time ? 16px : 0px) + 16px;
     height: root.sep-h + root.gap-top + root.bubble-h + 1px;
 
     // невидимый «измеритель»: ширина текста в одну строку
@@ -1645,9 +1690,34 @@ component MsgBubble inherits Rectangle {
                 overflow: elide;
             }
         }
+        // фото сообщения
+        if root.m.has-image: Rectangle {
+            x: 12px;
+            y: 6px + root.sender-h + root.fwd-h + root.reply-h;
+            width: root.img-w;
+            height: root.img-h;
+            border-radius: 8px;
+            clip: true;
+            background: Theme.hover;
+            if root.m.image-ready: Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.m.image;
+                image-fit: ImageFit.cover;
+            }
+            if !root.m.image-ready: Text {
+                width: parent.width;
+                height: parent.height;
+                text: "Загрузка фото…";
+                color: Theme.muted;
+                font-size: 12px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
         body := Text {
             x: 12px;
-            y: 8px + root.sender-h + root.fwd-h + root.reply-h;
+            y: 8px + root.sender-h + root.fwd-h + root.reply-h + root.img-block;
             width: parent.width - 24px;
             text: root.m.text;
             color: Theme.ink;
@@ -1685,12 +1755,16 @@ component MsgBubble inherits Rectangle {
         height: Backend.selecting ? root.height - root.sep-h : bubble.height;
         property <bool> on-quote: root.m.has-reply && !root.m.reply-deleted && self.mouse-x >= 12px && self.mouse-x <= self.width - 12px
             && self.mouse-y >= 6px + root.sender-h + root.fwd-h && self.mouse-y <= 44px + root.sender-h + root.fwd-h;
-        mouse-cursor: (Backend.selecting || self.on-quote) ? MouseCursor.pointer : MouseCursor.default;
+        property <bool> on-image: root.m.has-image && root.m.image-ready && self.mouse-x >= 12px && self.mouse-x <= 12px + root.img-w
+            && self.mouse-y >= 6px + root.sender-h + root.fwd-h + root.reply-h && self.mouse-y <= 6px + root.sender-h + root.fwd-h + root.reply-h + root.img-h;
+        mouse-cursor: (Backend.selecting || self.on-quote || self.on-image) ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
             if (Backend.selecting) {
                 root.toggle();
             } else if (!Backend.menu-open && self.on-quote) {
                 root.jump(root.m.reply-id);
+            } else if (!Backend.menu-open && self.on-image) {
+                root.open-image(root.m.id);
             }
         }
         pointer-event(e) => {
@@ -1825,6 +1899,15 @@ component ProfileCard inherits VerticalLayout {
         font-size: 13px;
         horizontal-alignment: center;
     }
+    // юзернейм: под «в сети» и над «О себе»
+    if Backend.peer-handle != "": Text {
+        text: Backend.peer-handle;
+        color: Theme.ink;
+        font-size: 14px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
     Rectangle {
         height: 14px;
     }
@@ -1833,22 +1916,7 @@ component ProfileCard inherits VerticalLayout {
         background: Theme.line;
     }
     Rectangle {
-        height: 10px;
-    }
-    if Backend.peer-handle != "": Text {
-        text: "Юзернейм";
-        color: Theme.muted;
-        font-size: 13px;
-        font-weight: 700;
-    }
-    if Backend.peer-handle != "": Text {
-        text: Backend.peer-handle;
-        color: Theme.ink;
-        font-size: 14px;
-        wrap: word-wrap;
-    }
-    if Backend.peer-handle != "": Rectangle {
-        height: 8px;
+        height: 12px;
     }
     Text {
         text: "О себе";
@@ -1869,7 +1937,8 @@ component ChatPane inherits Rectangle {
     in property <int> tick: Backend.messages-version;
     in property <int> peer: Backend.peer-id;
     // справа от личного чата можно открыть плашку с профилем (как в Discord)
-    property <bool> profile-col: root.wide && Backend.profile-open && !Backend.chat-is-group && Backend.peer-id > 0;
+    property <bool> profile-col: root.wide && Backend.profile-open && !Backend.chat-is-group && !Backend.chat-is-favorite && Backend.peer-id > 0;
+    property <bool> can-send: (Backend.draft != "" || Backend.attach-active) && Backend.chat-readonly == "";
     property <length> main-w: root.width - (root.profile-col ? 300px : 0px);
     property <length> menu-x;
     property <length> menu-y;
@@ -1888,7 +1957,7 @@ component ChatPane inherits Rectangle {
     }
 
     function send() {
-        if (Backend.draft != "" && Backend.chat-readonly == "") {
+        if (root.can-send) {
             Backend.send-message(Backend.draft);
             Backend.draft = "";
         }
@@ -1956,6 +2025,7 @@ component ChatPane inherits Rectangle {
                         alignment: center;
                         Avatar {
                             square: Backend.chat-is-group;
+                            bookmark: Backend.chat-is-favorite;
                             initial: Backend.peer-initial;
                             tone: Backend.peer-tone;
                             photo: Backend.peer-photo;
@@ -1992,7 +2062,7 @@ component ChatPane inherits Rectangle {
                             }
                         }
                     }
-                    if !Backend.chat-is-group: VerticalLayout {
+                    if !Backend.chat-is-group && !Backend.chat-is-favorite: VerticalLayout {
                         alignment: center;
                         IconButton {
                             kind: 5;
@@ -2000,6 +2070,7 @@ component ChatPane inherits Rectangle {
                             clicked => {
                                 if (root.wide) {
                                     Backend.profile-open = !Backend.profile-open;
+                                    Backend.profile-open-changed(Backend.profile-open);
                                 } else {
                                     Backend.view = 5;
                                 }
@@ -2097,6 +2168,9 @@ component ChatPane inherits Rectangle {
                                 jump(id) => {
                                     Backend.jump-request(id);
                                 }
+                                open-image(id) => {
+                                    Backend.open-image(id);
+                                }
                                 reveal(y, h) => {
                                     root.reveal(y, h);
                                 }
@@ -2139,7 +2213,7 @@ component ChatPane inherits Rectangle {
                     }
                 }
                 if !Backend.messages-loading && Backend.messages.length == 0: Text {
-                    text: "Сообщений пока нет. Напишите первым.";
+                    text: Backend.chat-is-favorite ? "Здесь можно хранить заметки, фото и пересланные сообщения." : "Сообщений пока нет. Напишите первым.";
                     color: Theme.muted;
                     font-size: 14px;
                     horizontal-alignment: center;
@@ -2217,6 +2291,67 @@ component ChatPane inherits Rectangle {
                     }
                 }
             }
+            // выбранное фото ждёт отправки
+            if Backend.attach-active || Backend.attach-busy: Rectangle {
+                height: 56px;
+                background: Theme.canvas;
+                Rectangle {
+                    y: 0px;
+                    height: 1px;
+                    background: Theme.line;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    HorizontalLayout {
+                        width: min(760px, root.main-w - 24px);
+                        spacing: 10px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 40px;
+                                height: 40px;
+                                border-radius: 6px;
+                                clip: true;
+                                background: Theme.hover;
+                                if Backend.attach-active: Image {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    source: Backend.attach-thumb;
+                                    image-fit: ImageFit.cover;
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: Backend.attach-busy ? "Обработка фото…" : "Фото готово к отправке";
+                                color: Theme.ink;
+                                font-size: 13px;
+                                font-weight: 700;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: Backend.attach-busy ? "Уменьшаем, чтобы оно весило меньше" : Backend.attach-info + ". Подпись можно написать ниже";
+                                color: Theme.muted;
+                                font-size: 13px;
+                                overflow: elide;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            IconButton {
+                                kind: 3;
+                                clicked => {
+                                    Backend.cancel-attach();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             Rectangle {
                 height: composer.height + 24px;
                 background: Theme.canvas;
@@ -2234,6 +2369,29 @@ component ChatPane inherits Rectangle {
                         alignment: center;
                         HorizontalLayout {
                             spacing: 8px;
+                            if !Backend.edit-active: VerticalLayout {
+                                alignment: end;
+                                Rectangle {
+                                    width: 40px;
+                                    height: 40px;
+                                    border-radius: 20px;
+                                    border-width: 1px;
+                                    border-color: Theme.line-strong;
+                                    background: att-ta.has-hover ? Theme.hover : transparent;
+                                    opacity: Backend.attach-busy ? 0.4 : 1.0;
+                                    att-ta := TouchArea {
+                                        enabled: !Backend.attach-busy;
+                                        mouse-cursor: MouseCursor.pointer;
+                                        clicked => {
+                                            Backend.pick-photo();
+                                        }
+                                    }
+                                    IconPhoto {
+                                        x: 9px;
+                                        y: 9px;
+                                    }
+                                }
+                            }
                             composer := Composer {
                                 placeholder: "Сообщение";
                                 text <=> Backend.draft;
@@ -2247,10 +2405,10 @@ component ChatPane inherits Rectangle {
                                     width: 40px;
                                     height: 40px;
                                     border-radius: 20px;
-                                    opacity: Backend.draft != "" ? 1.0 : 0.4;
+                                    opacity: root.can-send ? 1.0 : 0.4;
                                     background: send-ta.pressed ? Theme.primary-pressed : Theme.primary;
                                     send-ta := TouchArea {
-                                        enabled: Backend.draft != "";
+                                        enabled: root.can-send;
                                         mouse-cursor: MouseCursor.pointer;
                                         clicked => {
                                             root.send();
@@ -3765,6 +3923,10 @@ component MainPage inherits Rectangle {
         height: root.height;
         key-pressed(event) => {
             if (event.text == Key.Escape) {
+                if (Backend.viewer-open) {
+                    Backend.viewer-open = false;
+                    return accept;
+                }
                 if (Backend.confirm-open) {
                     Backend.confirm-no();
                     return accept;
@@ -3931,6 +4093,50 @@ component MainPage inherits Rectangle {
                         Backend.confirm-yes();
                     }
                 }
+            }
+        }
+    }
+
+    // фото на весь экран: клик по фону или Esc закрывают
+    if Backend.viewer-open: Rectangle {
+        background: #000000e6;
+        TouchArea {
+            clicked => {
+                Backend.viewer-open = false;
+            }
+        }
+        Image {
+            x: 16px;
+            y: 16px;
+            width: parent.width - 32px;
+            height: parent.height - 32px;
+            source: Backend.viewer-image;
+            image-fit: ImageFit.contain;
+        }
+        Rectangle {
+            x: parent.width - 52px;
+            y: 12px;
+            width: 40px;
+            height: 40px;
+            border-radius: 20px;
+            background: close-ta.has-hover ? #ffffff40 : #ffffff22;
+            close-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    Backend.viewer-open = false;
+                }
+            }
+            Path {
+                x: 10px;
+                y: 10px;
+                width: 20px;
+                height: 20px;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                stroke: white;
+                stroke-width: 2px;
+                stroke-line-cap: round;
+                commands: "M 5 5 L 19 19 M 19 5 L 5 19";
             }
         }
     }

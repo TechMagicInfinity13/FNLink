@@ -5,6 +5,7 @@ slint::include_modules!();
 pub mod api;
 mod app;
 pub mod avatar;
+pub mod photo;
 mod store;
 pub mod themes;
 pub mod ws;

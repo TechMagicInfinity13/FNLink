@@ -12,7 +12,7 @@
 
 ## Быстрый старт из исходников
 ```sh
-cargo run -p fnlink-client      # клиент (адрес сервера по умолчанию http://127.0.0.1:3000)
+FNLINK_SERVER=http://127.0.0.1:3000 cargo run -p fnlink-client      # клиент на локальный сервер
 ```
 Нужен свежий Rust (rustup.rs); на Linux ещё несколько системных пакетов, см. [docs/quickstart.md](docs/quickstart.md).
 Регистрация и вход идут по **нику** (он уникален), `@username` нужен для поиска друзей.

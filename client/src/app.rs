@@ -62,6 +62,13 @@ struct Row {
     online: bool,
     group: bool,
     photo: Option<Buf>,
+    /// «Избранное» — личный чат с самим собой
+    favorite: bool,
+}
+
+/// Фото, выбранное для отправки (уже уменьшенное и сжатое).
+struct Attachment {
+    bytes: Vec<u8>,
 }
 
 /// Картинка аватарки, готовая к передаче в интерфейс (создать `slint::Image` можно только в потоке UI).
@@ -106,6 +113,11 @@ struct St {
     editing: Option<i64>,
     forward: Option<Forward>,
     pending_delete: Option<Vec<i64>>,
+    // фото в сообщениях: id фото → картинка (хранится не больше IMAGE_CACHE штук, старые вытесняются)
+    images: HashMap<i64, Buf>,
+    image_order: Vec<i64>,
+    image_loading: HashSet<i64>,
+    attachment: Option<Attachment>,
     ws: Option<JoinHandle<()>>,
     ticker: Option<JoinHandle<()>>,
 }
@@ -141,12 +153,27 @@ fn fmt_chat_time(ts: i64) -> String {
     }
 }
 
-fn preview(m: &Message, me: i64) -> String {
-    let flat = m.body.replace('\n', " ");
-    if m.from == me {
-        format!("Вы: {flat}")
+/// Текст сообщения для списка чатов: фото без подписи — «Фото», с подписью — «Фото: подпись».
+fn message_text(body: &str, image: i64) -> String {
+    let flat = body.replace('\n', " ");
+    if image > 0 {
+        if flat.trim().is_empty() {
+            "Фото".into()
+        } else {
+            format!("Фото: {flat}")
+        }
     } else {
         flat
+    }
+}
+
+/// В «Избранном» приставку «Вы:» не пишем: там все сообщения свои.
+fn preview(m: &Message, me: i64, favorite: bool) -> String {
+    let text = message_text(&m.body, m.image);
+    if m.from == me && !favorite {
+        format!("Вы: {text}")
+    } else {
+        text
     }
 }
 
@@ -223,13 +250,16 @@ fn members_text(n: i64) -> String {
 }
 
 fn group_preview(m: &GroupMessage, me: i64) -> String {
-    let flat = m.body.replace('\n', " ");
+    let text = message_text(&m.body, m.image);
     if m.from == me {
-        format!("Вы: {flat}")
+        format!("Вы: {text}")
     } else {
-        format!("{}: {flat}", m.sender)
+        format!("{}: {text}", m.sender)
     }
 }
+
+/// Сколько фото из сообщений держим в памяти расшифрованными (старые вытесняются и при необходимости скачиваются снова).
+const IMAGE_CACHE: usize = 24;
 
 /// Сервер, к которому подключается приложение. Поля выбора сервера в интерфейсе нет.
 const DEFAULT_SERVER: &str = "https://fnlink2.duckdns.org";
@@ -295,17 +325,25 @@ fn all_rows(st: &St) -> Vec<Row> {
     let open_peer = st.peer.as_ref().map(|u| u.id);
     let mut rows: Vec<Row> = Vec::new();
     for c in &st.chats {
+        let favorite = c.user.id == me;
         rows.push(Row {
             id: c.user.id,
-            name: c.user.nick.clone(),
-            username: c.user.username.clone(),
-            sub: if is_auto_username(&c.user.username) { String::new() } else { format!("@{}", c.user.username) },
-            last: c.last_message.as_ref().map(|m| preview(m, me)).unwrap_or_default(),
+            name: if favorite { "Избранное".into() } else { c.user.nick.clone() },
+            username: if favorite { String::new() } else { c.user.username.clone() },
+            sub: if favorite || is_auto_username(&c.user.username) { String::new() } else { format!("@{}", c.user.username) },
+            last: c.last_message.as_ref().map(|m| preview(m, me, favorite)).unwrap_or_else(|| {
+                if favorite {
+                    "Заметки, фото и сообщения для себя".to_string()
+                } else {
+                    String::new()
+                }
+            }),
             ts: c.last_message.as_ref().map(|m| m.created_at).unwrap_or(0),
             unread: if Some(c.user.id) == open_peer { 0 } else { c.unread },
-            online: c.online,
+            online: c.online && !favorite,
             group: false,
-            photo: cached_photo(st, &c.user),
+            photo: if favorite { None } else { cached_photo(st, &c.user) },
+            favorite,
         });
     }
     for g in &st.groups {
@@ -320,10 +358,11 @@ fn all_rows(st: &St) -> Vec<Row> {
             online: false,
             group: true,
             photo: None,
+            favorite: false,
         });
     }
-    // стабильная сортировка: чаты без сообщений остаются в исходном порядке внизу
-    rows.sort_by(|a, b| b.ts.cmp(&a.ts));
+    // «Избранное» всегда первое; дальше свежие сверху (стабильная сортировка: чаты без сообщений внизу в исходном порядке)
+    rows.sort_by(|a, b| (!a.favorite).cmp(&!b.favorite).then(b.ts.cmp(&a.ts)));
     rows
 }
 
@@ -393,6 +432,7 @@ impl App {
         let saved = store::load(&self.dir);
         self.apply_theme(ui, &saved.theme_id());
         b.set_server(crate::api::normalize_server(&server_url()).into());
+        b.set_profile_open(saved.profile_open); // плашка профиля остаётся открытой между запусками
 
         macro_rules! on {
             ($setter:ident, |$app:ident $(, $arg:ident)*| $body:expr) => {{
@@ -448,6 +488,10 @@ impl App {
         on!(on_delete_folder, |a, id| a.delete_folder(id as i64));
         on!(on_cancel_folder, |a| a.close_editor());
         // профиль
+        on!(on_profile_open_changed, |_a, open| store::update(&_a.dir, |s| s.profile_open = open));
+        on!(on_pick_photo, |a| a.pick_photo());
+        on!(on_cancel_attach, |a| a.cancel_attach());
+        on!(on_open_image, |a, id| a.open_image(id as i64));
         on!(on_pick_avatar, |a| a.pick_avatar());
         on!(on_remove_avatar, |a| a.remove_avatar());
         on!(on_save_bio, |a, bio| a.save_bio(bio.to_string()));
@@ -594,7 +638,6 @@ impl App {
             b.set_me_username_temp(is_auto_username(&me.username));
             b.set_me_bio(me.bio.clone().into());
             b.set_me_has_photo(false);
-            b.set_profile_open(false);
             b.set_peer_id(0);
             b.set_view(0);
             b.set_folder(0);
@@ -869,6 +912,7 @@ impl App {
                         group: r.group,
                         photo,
                         has_photo,
+                        favorite: r.favorite,
                     }
                 })
                 .collect();
@@ -929,6 +973,7 @@ impl App {
             let name = folder.map(|f| f.name).unwrap_or_default();
             let picks: Vec<PickEntry> = all_rows(&st)
                 .into_iter()
+                .filter(|r| !r.favorite)
                 .map(|r| PickEntry { on: members.contains(&r.id), id: r.id, nick: r.name, sub: r.sub })
                 .collect();
             st.editor = Some(Editor { id, picks: picks.clone() });
@@ -1013,7 +1058,7 @@ impl App {
     // ───────────── сообщения ─────────────
 
     /// true, если сообщение новое (его ещё не было в списке).
-    fn append_message(&self, m: Message) -> bool {
+    fn append_message(self: &Arc<Self>, m: Message) -> bool {
         {
             let mut st = self.st.lock().unwrap();
             if st.messages.iter().any(|x| x.id == m.id) {
@@ -1058,10 +1103,15 @@ impl App {
             return self.open_group(-id);
         }
         self.reset_compose();
+        let me_id = self.st.lock().unwrap().me.as_ref().map(|u| u.id).unwrap_or(0);
+        let favorite = id == me_id;
         let (user, online, status) = {
             let mut st = self.st.lock().unwrap();
-            let Some((user, online, status)) =
-                st.chats.iter().find(|c| c.user.id == id).map(|c| (c.user.clone(), c.online, status_text(c)))
+            let Some((user, online, status)) = st
+                .chats
+                .iter()
+                .find(|c| c.user.id == id)
+                .map(|c| (c.user.clone(), c.online && !favorite, if favorite { "личные заметки".to_string() } else { status_text(c) }))
             else {
                 return;
             };
@@ -1077,12 +1127,13 @@ impl App {
             b.set_messages(ModelRc::new(VecModel::default()));
             b.set_messages_loading(true);
             b.set_chat_error("".into());
-            b.set_peer_nick(user.nick.clone().into());
+            b.set_peer_nick(if favorite { "Избранное".into() } else { user.nick.clone().into() });
             b.set_peer_username(user.username.clone().into());
-            b.set_peer_initial(initial(&user.nick));
+            b.set_peer_initial(if favorite { "И".into() } else { initial(&user.nick) });
             b.set_peer_tone(tone(user.id));
             b.set_peer_online(online);
             b.set_peer_status(status.into());
+            b.set_chat_is_favorite(favorite);
             b.set_chat_is_group(false);
             b.set_chat_readonly("".into());
             b.set_peer_id(user.id as i32);
@@ -1104,6 +1155,7 @@ impl App {
         self.ui(|ui| {
             let b = ui.global::<Backend>();
             b.set_chat_is_group(false);
+            b.set_chat_is_favorite(false);
             b.set_chat_readonly("".into());
             b.set_peer_id(0);
             b.set_messages(ModelRc::new(VecModel::default()));
@@ -1115,21 +1167,24 @@ impl App {
 
     fn send_message(self: &Arc<Self>, text: String) {
         let text = text.trim().to_string();
-        if text.is_empty() {
-            return;
-        }
         // режим правки: это не новое сообщение, а изменение старого
-        let (editing, replying) = {
+        let (editing, replying, attachment) = {
             let mut st = self.st.lock().unwrap();
-            (st.editing, st.replying.take())
+            if text.is_empty() && st.attachment.is_none() {
+                return;
+            }
+            (st.editing, st.replying.take(), st.attachment.as_ref().map(|a| a.bytes.clone()))
         };
         if let Some(mid) = editing {
+            if text.is_empty() {
+                return; // текст при правке стирать нельзя (у сообщения с фото можно, но это редкий случай)
+            }
             return self.submit_edit(mid, text);
         }
         if replying.is_some() {
             self.ui(|ui| ui.global::<Backend>().set_reply_active(false));
         }
-        if self.send_group_message(&text, replying) {
+        if self.send_group_message(&text, replying, attachment.clone()) {
             return;
         }
         let (api, peer) = {
@@ -1140,25 +1195,39 @@ impl App {
         self.ui(|ui| ui.global::<Backend>().set_chat_error("".into()));
         let app = self.clone();
         self.rt.spawn(async move {
-            match api.send_message(peer.id, &text, replying).await {
+            // фото сначала загружается на сервер, потом сообщение ссылается на него
+            let image_id = match attachment {
+                Some(bytes) => match api.upload_image(bytes).await {
+                    Ok(u) => Some(u.id),
+                    Err(e) => return app.send_failed(e, text),
+                },
+                None => None,
+            };
+            match api.send_message(peer.id, &text, replying, image_id).await {
                 Ok(m) => {
+                    if image_id.is_some() {
+                        app.attachment_sent();
+                    }
                     if app.append_message(m) {
                         app.refresh_chats();
                     }
                 }
-                Err(e) => {
-                    if e.unauthorized {
-                        return app.handle_err(&e);
-                    }
-                    let msg = format!("Не отправлено: {}", e.message);
-                    app.ui(move |ui| {
-                        let b = ui.global::<Backend>();
-                        b.set_chat_error(msg.into());
-                        if b.get_draft().is_empty() {
-                            b.set_draft(text.into()); // вернуть текст в поле ввода
-                        }
-                    });
-                }
+                Err(e) => app.send_failed(e, text),
+            }
+        });
+    }
+
+    /// Общая реакция на ошибку отправки: выход при недействительном входе, иначе сообщение и возврат текста в поле.
+    pub(super) fn send_failed(self: &Arc<Self>, e: ApiError, text: String) {
+        if e.unauthorized {
+            return self.handle_err(&e);
+        }
+        let msg = format!("Не отправлено: {}", e.message);
+        self.ui(move |ui| {
+            let b = ui.global::<Backend>();
+            b.set_chat_error(msg.into());
+            if b.get_draft().is_empty() {
+                b.set_draft(text.into()); // вернуть текст в поле ввода
             }
         });
     }

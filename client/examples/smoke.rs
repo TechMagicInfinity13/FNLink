@@ -3,10 +3,15 @@
 use std::time::Duration;
 
 use fnlink_client::{
-    api::Api,
+    api::{Api, Chat},
     ws::{self, Event},
 };
 use tokio::sync::mpsc::unbounded_channel;
+
+/// Чат с конкретным человеком (первым в списке всегда стоит «Избранное»).
+async fn chat_with(api: &Api, user: i64) -> Chat {
+    api.chats().await.unwrap().into_iter().find(|c| c.user.id == user).expect("чат есть в списке")
+}
 
 async fn expect(rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>, want: &str) {
     loop {
@@ -64,7 +69,7 @@ async fn main() {
 
     let found = a.find_user(&un).await.unwrap();
     println!("✓ поиск: {} (@{})", found.nick, found.username);
-    println!("✓ написать не другу -> {:?}", a.send_message(found.id, "привет", None).await.unwrap_err().message);
+    println!("✓ написать не другу -> {:?}", a.send_message(found.id, "привет", None, None).await.unwrap_err().message);
     println!("✓ заявка: {}", a.send_friend_request(&un).await.unwrap());
     expect(&mut rx, "friend_request").await;
 
@@ -75,11 +80,11 @@ async fn main() {
     // онлайн-статус: Аня подключается — Борис получает событие; отключается — снова событие
     let a_ws = tokio::spawn(ws::run(a.ws_url(), |_| {}));
     expect(&mut rx, &format!("presence:{}:true", ra.user.id)).await;
-    assert!(b.chats().await.unwrap()[0].online);
+    assert!(chat_with(&b, ra.user.id).await.online);
     println!("✓ /chats: Аня online=true");
     a_ws.abort();
     expect(&mut rx, &format!("presence:{}:false", ra.user.id)).await;
-    assert!(!b.chats().await.unwrap()[0].online);
+    assert!(!chat_with(&b, ra.user.id).await.online);
     println!("✓ /chats: Аня online=false");
 
     // папки
@@ -95,26 +100,26 @@ async fn main() {
     b.delete_folder(f.id).await.unwrap();
     println!("✓ удалена; повторно -> {:?}", b.delete_folder(f.id).await.unwrap_err().message);
 
-    let m = a.send_message(found.id, "привет, Борис!", None).await.unwrap();
+    let m = a.send_message(found.id, "привет, Борис!", None, None).await.unwrap();
     println!("✓ отправлено, id={}", m.id);
     expect(&mut rx, "message:привет, Борис!").await;
 
-    let chats = b.chats().await.unwrap();
-    println!("✓ чаты Бориса: {} (непрочитанных: {})", chats[0].user.nick, chats[0].unread);
-    assert_eq!(chats[0].unread, 1);
+    let chat = chat_with(&b, ra.user.id).await;
+    println!("✓ чаты Бориса: {} (непрочитанных: {})", chat.user.nick, chat.unread);
+    assert_eq!(chat.unread, 1);
     println!("✓ история: {:?}", b.history(ra.user.id, 50).await.unwrap().iter().map(|m| m.body.clone()).collect::<Vec<_>>());
     b.mark_read(ra.user.id).await.unwrap();
-    let ca = a.chats().await.unwrap();
-    assert_eq!(ca[0].read_upto, m.id, "у Ани сообщение должно отметиться прочитанным");
-    println!("✓ статус прочтения: read_upto={} (id сообщения {})", ca[0].read_upto, m.id);
-    assert!(b.chats().await.unwrap()[0].last_seen.is_some(), "после выхода Ани из сети у неё должен быть last_seen");
+    let ca = chat_with(&a, found.id).await;
+    assert_eq!(ca.read_upto, m.id, "у Ани сообщение должно отметиться прочитанным");
+    println!("✓ статус прочтения: read_upto={} (id сообщения {})", ca.read_upto, m.id);
+    assert!(chat_with(&b, ra.user.id).await.last_seen.is_some(), "после выхода Ани из сети у неё должен быть last_seen");
     println!("✓ last_seen Ани записан (виден Борису)");
-    assert_eq!(b.chats().await.unwrap()[0].unread, 0);
+    assert_eq!(chat_with(&b, ra.user.id).await.unread, 0);
     println!("✓ после прочтения непрочитанных: 0");
     println!("ws url: {}", b.ws_url().split('?').next().unwrap());
 
     // ───── ответ, правка, время прочтения ─────
-    let reply = b.send_message(ra.user.id, "ответ Борису", Some(m.id)).await.unwrap();
+    let reply = b.send_message(ra.user.id, "ответ Борису", Some(m.id), None).await.unwrap();
     let r = reply.reply.as_ref().expect("у ответа есть цитата");
     assert_eq!((r.id, r.sender.as_str(), r.body.as_str(), r.deleted), (m.id, na.as_str(), "привет, Борис!", false));
     println!("✓ ответ: цитата «{}» от {}", r.body, r.sender);
@@ -135,7 +140,7 @@ async fn main() {
     // ───── «о себе» и аватарка ─────
     a.set_bio("Люблю горы").await.unwrap();
     expect(&mut rx, &format!("profile:{}", ra.user.id)).await;
-    assert_eq!(b.chats().await.unwrap()[0].user.bio, "Люблю горы");
+    assert_eq!(chat_with(&b, ra.user.id).await.user.bio, "Люблю горы");
     println!("✓ «о себе» дошло до друга");
 
     let src = image::RgbaImage::from_fn(300, 200, |x, y| image::Rgba([(x % 256) as u8, (y % 256) as u8, 90, 255]));
@@ -146,14 +151,14 @@ async fn main() {
     let me_a = a.upload_avatar(ready).await.unwrap();
     assert!(me_a.avatar > 0);
     expect(&mut rx, &format!("profile:{}", ra.user.id)).await;
-    let ver = b.chats().await.unwrap()[0].user.avatar;
+    let ver = chat_with(&b, ra.user.id).await.user.avatar;
     assert_eq!(ver, me_a.avatar);
     let got = fnlink_client::avatar::decode(&b.avatar(ra.user.id).await.unwrap()).unwrap();
     assert_eq!((got.width(), got.height()), (256, 256));
     println!("✓ друг скачал и расшифровал аватарку {}×{}, версия {ver}", got.width(), got.height());
     a.delete_avatar().await.unwrap();
     expect(&mut rx, &format!("profile:{}", ra.user.id)).await;
-    assert_eq!(b.chats().await.unwrap()[0].user.avatar, 0);
+    assert_eq!(chat_with(&b, ra.user.id).await.user.avatar, 0);
     assert!(b.avatar(ra.user.id).await.unwrap_err().not_found);
     println!("✓ аватарка удалена");
 
@@ -184,9 +189,9 @@ async fn main() {
     // ───── группа ─────
     let g = a.create_group("Проверка", &[rb.user.id]).await.unwrap();
     expect(&mut rx, &format!("group_changed:{}", g.id)).await;
-    let g1 = a.send_group_message(g.id, "g1", None).await.unwrap();
+    let g1 = a.send_group_message(g.id, "g1", None, None).await.unwrap();
     expect(&mut rx, "group_message:g1").await;
-    b.send_group_message(g.id, "g2", Some(g1.id)).await.unwrap();
+    b.send_group_message(g.id, "g2", Some(g1.id), None).await.unwrap();
     expect(&mut rx, "group_message:g2").await;
     a.edit_group_message(g.id, g1.id, "g1!").await.unwrap();
     expect(&mut rx, "group_edited:g1!").await;
@@ -196,5 +201,31 @@ async fn main() {
     a.delete_group_messages(g.id, &[g1.id]).await.unwrap();
     expect(&mut rx, "group_deleted:1").await;
     println!("✓ группа: удаление дошло до участника");
+
+    // ───── фото ─────
+    let big = image::RgbaImage::from_fn(2400, 1600, |x, y| image::Rgba([(x % 251) as u8, (y % 241) as u8, ((x * y) % 255) as u8, 255]));
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(big).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let ready = fnlink_client::photo::prepare(&png).unwrap();
+    assert!(ready.len() <= fnlink_client::photo::MAX_BYTES);
+    println!("✓ фото 2400×1600 ({} КБ PNG) сжато до {} КБ", png.len() / 1024, ready.len() / 1024);
+    let up = a.upload_image(ready).await.unwrap();
+    let pm = a.send_message(found.id, "", None, Some(up.id)).await.unwrap();
+    assert_eq!((pm.image, pm.body.as_str()), (up.id, ""));
+    expect(&mut rx, "message:").await;
+    let got = fnlink_client::avatar::decode(&b.image(up.id).await.unwrap()).unwrap();
+    assert!(got.width().max(got.height()) <= 1280);
+    println!("✓ фото без подписи дошло до друга по WebSocket, он скачал и расшифровал {}×{}", got.width(), got.height());
+    assert!(a.upload_image(vec![0u8; 100]).await.is_err());
+    println!("✓ не картинку сервер не принял");
+
+    // ───── «Избранное» ─────
+    let note = a.send_message(ra.user.id, "заметка себе", None, None).await.unwrap();
+    assert_eq!((note.from, note.to), (ra.user.id, ra.user.id));
+    let chats = a.chats().await.unwrap();
+    assert_eq!(chats[0].user.id, ra.user.id);
+    assert_eq!(chats[0].last_message.as_ref().unwrap().body, "заметка себе");
+    assert_eq!(chats[0].unread, 0);
+    println!("✓ «Избранное»: первым в списке, заметка сохранилась, непрочитанных нет");
     println!("ВСЁ РАБОТАЕТ");
 }

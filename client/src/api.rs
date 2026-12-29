@@ -48,6 +48,13 @@ pub struct Message {
     pub read_at: i64,
     #[serde(default)]
     pub reply: Option<Reply>,
+    /// id фото (0 — без фото) и его размеры
+    #[serde(default)]
+    pub image: i64,
+    #[serde(default)]
+    pub image_w: i64,
+    #[serde(default)]
+    pub image_h: i64,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -91,6 +98,20 @@ pub struct GroupMessage {
     pub fwd: String,
     #[serde(default)]
     pub reply: Option<Reply>,
+    #[serde(default)]
+    pub image: i64,
+    #[serde(default)]
+    pub image_w: i64,
+    #[serde(default)]
+    pub image_h: i64,
+}
+
+/// Ответ сервера на загрузку фото.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Uploaded {
+    pub id: i64,
+    pub w: i64,
+    pub h: i64,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -265,17 +286,22 @@ impl Api {
 
     /// Байты аватарки (PNG или JPEG).
     pub async fn avatar(&self, user: i64) -> Result<Vec<u8>, ApiError> {
+        self.get_bytes(&format!("/users/{user}/avatar")).await
+    }
+
+    /// GET с токеном, ответ как есть (картинка). 404 помечается в `ApiError::not_found`.
+    async fn get_bytes(&self, path: &str) -> Result<Vec<u8>, ApiError> {
         let fail = |m: &str| ApiError { unauthorized: false, not_found: false, message: m.into() };
-        let mut req = self.http.get(self.url(&format!("/users/{user}/avatar")));
+        let mut req = self.http.get(self.url(path));
         if let Some(t) = &self.token {
             req = req.bearer_auth(t);
         }
         let resp = req.send().await.map_err(|_| fail("Нет связи с сервером"))?;
         let status = resp.status();
         if !status.is_success() {
-            return Err(ApiError { unauthorized: status.as_u16() == 401, not_found: status.as_u16() == 404, message: "нет аватарки".into() });
+            return Err(ApiError { unauthorized: status.as_u16() == 401, not_found: status.as_u16() == 404, message: "не найдено".into() });
         }
-        resp.bytes().await.map(|b| b.to_vec()).map_err(|_| fail("Не удалось скачать аватарку"))
+        resp.bytes().await.map(|b| b.to_vec()).map_err(|_| fail("Не удалось скачать файл"))
     }
 
     pub async fn set_username(&self, username: &str) -> Result<User, ApiError> {
@@ -318,8 +344,19 @@ impl Api {
         self.send(self.http.get(self.url(&format!("/messages/{peer}?limit={limit}")))).await
     }
 
-    pub async fn send_message(&self, to: i64, body: &str, reply_to: Option<i64>) -> Result<Message, ApiError> {
-        self.send(self.http.post(self.url("/messages")).json(&json!({ "to": to, "body": body, "reply_to": reply_to }))).await
+    pub async fn send_message(&self, to: i64, body: &str, reply_to: Option<i64>, image_id: Option<i64>) -> Result<Message, ApiError> {
+        self.send(self.http.post(self.url("/messages")).json(&json!({ "to": to, "body": body, "reply_to": reply_to, "image_id": image_id })))
+            .await
+    }
+
+    /// Загружает готовое фото (JPEG до 400 КБ); id потом указывается в `send_message`.
+    pub async fn upload_image(&self, jpeg: Vec<u8>) -> Result<Uploaded, ApiError> {
+        self.send(self.http.post(self.url("/images")).header("Content-Type", "application/octet-stream").body(jpeg)).await
+    }
+
+    /// Байты фото из сообщения.
+    pub async fn image(&self, id: i64) -> Result<Vec<u8>, ApiError> {
+        self.get_bytes(&format!("/images/{id}")).await
     }
 
     pub async fn edit_message(&self, id: i64, body: &str) -> Result<Message, ApiError> {
@@ -428,9 +465,13 @@ impl Api {
         self.send(self.http.get(self.url(&format!("/groups/{id}/messages?limit={limit}")))).await
     }
 
-    pub async fn send_group_message(&self, id: i64, body: &str, reply_to: Option<i64>) -> Result<GroupMessage, ApiError> {
-        self.send(self.http.post(self.url(&format!("/groups/{id}/messages"))).json(&json!({ "body": body, "reply_to": reply_to })))
-            .await
+    pub async fn send_group_message(&self, id: i64, body: &str, reply_to: Option<i64>, image_id: Option<i64>) -> Result<GroupMessage, ApiError> {
+        self.send(
+            self.http
+                .post(self.url(&format!("/groups/{id}/messages")))
+                .json(&json!({ "body": body, "reply_to": reply_to, "image_id": image_id })),
+        )
+        .await
     }
 
     pub async fn edit_group_message(&self, gid: i64, id: i64, body: &str) -> Result<GroupMessage, ApiError> {

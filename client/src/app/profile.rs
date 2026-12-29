@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use slint::ComponentHandle;
 
-use super::{cached_photo, is_auto_username, to_image, App, Buf};
+use super::{cached_photo, to_image, App, Buf};
 use crate::{api::Api, avatar, Backend};
 
 impl App {
@@ -102,8 +102,7 @@ impl App {
             let me_photo = st.me.as_ref().and_then(|u| cached_photo(&st, u));
             let me_bio = st.me.as_ref().map(|u| u.bio.clone()).unwrap_or_default();
             let peer = st.peer.as_ref().map(|u| {
-                let handle = if is_auto_username(&u.username) { String::new() } else { format!("@{}", u.username) };
-                (u.bio.clone(), cached_photo(&st, u), handle)
+                (u.bio.clone(), cached_photo(&st, u), format!("@{}", u.username))
             });
             (me_bio, me_photo, peer)
         };
